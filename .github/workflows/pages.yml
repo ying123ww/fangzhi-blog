@@ -26,15 +26,15 @@ jobs:
       contents: read
       pages: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
         id: pages
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: public/runner-record.json
@@ -55,11 +55,11 @@ jobs:
           SITE_URL: ${{ steps.pages.outputs.origin }}
           SITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
           ASTRO_TELEMETRY_DISABLED: '1'
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         if: steps.record.outputs.publish == 'true'
         with:
           path: dist
-      - uses: actions/cache/save@v5
+      - uses: actions/cache/save@v6
         if: steps.record.outputs.publish == 'true' && steps.record.outputs.has_snapshot == 'true'
         continue-on-error: true
         with:
@@ -77,5 +77,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         id: deployment
