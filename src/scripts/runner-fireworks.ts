@@ -41,15 +41,19 @@ export function drawRunnerFireworks(
 		const sparkAge = age - ASCENT_SECONDS;
 		const progress = sparkAge / SPARK_SECONDS;
 		const expansion = progress * (2 - progress);
-		context.globalAlpha = Math.min(1, (1 - progress) * 1.6);
+		const brightness = Math.min(1, (1 - progress) * 1.9);
 		for (let spark = 0; spark < SPARK_COUNT; spark++) {
 			const angle = (spark / SPARK_COUNT + index * 0.07) * Math.PI * 2;
 			const radius = (15 + (spark * 19 % 28)) * expansion;
-			const left = Math.round(x + Math.cos(angle) * radius);
-			const top = Math.round(burstY + Math.sin(angle) * radius * 0.78 + sparkAge ** 2 * 27);
-			const size = spark % 3 === 0 ? 3 : 2;
+			const dx = Math.cos(angle) * radius;
+			const dy = Math.sin(angle) * radius * 0.78;
+			const fall = sparkAge ** 2 * 27;
+			const size = spark % 3 === 0 ? 4 : 3;
 			context.fillStyle = spark % 3 === 0 ? (colors[(spark + index) % colors.length] ?? colors[0]) : color;
-			context.fillRect(left, top, size, size);
+			context.globalAlpha = brightness * 0.45;
+			context.fillRect(Math.round(x + dx * 0.74), Math.round(burstY + dy * 0.74 + fall * 0.8), 2, 2);
+			context.globalAlpha = brightness;
+			context.fillRect(Math.round(x + dx), Math.round(burstY + dy + fall), size, size);
 		}
 	}
 	context.restore();
