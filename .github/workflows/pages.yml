@@ -31,6 +31,7 @@ jobs:
         env:
           SITE_URL: ${{ steps.pages.outputs.origin }}
           SITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          PUBLIC_RUNNER_SCORES_URL: https://fangzhi-runner-scores.mysticbugle3.chatgpt.site/scores
           ASTRO_TELEMETRY_DISABLED: '1'
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -6,6 +6,11 @@ import { getAllPosts } from "@/data/post";
 import { menuLinks, siteConfig } from "@/site.config";
 import { sitePath } from "@/utils/sitePath";
 
+interface Props {
+	compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
 const hasSearch =
 	import.meta.env.PROD &&
 	((await getAllPosts()).length > 0 || (await getCollection("note")).length > 0);
@@ -15,7 +20,8 @@ const isCurrentPath = (path: string) => currentPath === sitePath(path).replace(/
 
 <header
 	class:list={[
-		"group relative mb-16 flex items-center sm:mb-28",
+		"group relative flex items-center",
+		compact ? "mb-9 sm:mb-10" : "mb-16 sm:mb-28",
 		siteConfig.showLogo && "sm:ps-18",
 	]}
 	id="main-header"

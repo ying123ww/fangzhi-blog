@@ -9,9 +9,11 @@ import type { SiteMeta } from "@/types";
 
 interface Props {
 	meta: SiteMeta;
+	compactHeader?: boolean;
 }
 
 const {
+	compactHeader = false,
 	meta: { articleDate, description = siteConfig.description, ogImage, title },
 } = Astro.props;
 ---
@@ -25,7 +27,7 @@ const {
 		class="bg-global-bg text-global-text mx-auto flex min-h-screen max-w-3xl flex-col px-5 pt-8 font-serif text-base leading-7 font-normal antialiased sm:px-8 sm:pt-16"
 	>
 		<SkipLink />
-		<Header />
+		<Header compact={compactHeader} />
 		<main id="main">
 			<slot />
 		</main>

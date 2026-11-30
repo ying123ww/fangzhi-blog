@@ -1,0 +1,6 @@
+{
+	"name": "fangzhi-runner-scores",
+	"main": "index.js",
+	"compatibility_date": "2026-03-01",
+	"d1_databases": [{ "binding": "DB" }]
+}

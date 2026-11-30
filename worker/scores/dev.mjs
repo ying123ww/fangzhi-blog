@@ -1,0 +1,71 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import worker from "./index.js";
+
+const migration = readFileSync(new URL("./migrations/0001_scores.sql", import.meta.url), "utf8");
+
+export function createLocalBinding(database) {
+	database.exec("PRAGMA busy_timeout = 5000");
+	database.exec("BEGIN IMMEDIATE");
+	try {
+		if (database.prepare("PRAGMA user_version").get().user_version === 0) {
+			database.exec(migration);
+			database.exec("PRAGMA user_version = 1");
+		}
+		database.exec("COMMIT");
+	} catch (error) {
+		database.exec("ROLLBACK");
+		throw error;
+	}
+
+	function prepare(sql, values = []) {
+		return {
+			sql, values,
+			bind: (...args) => prepare(sql, args),
+			first: () => database.prepare(sql).get(...values),
+		};
+	}
+	return {
+		prepare,
+		batch(statements) {
+			database.exec("BEGIN IMMEDIATE");
+			try {
+				const results = statements.map(({ sql, values }) => ({
+					results: database.prepare(sql).all(...values),
+				}));
+				database.exec("COMMIT");
+				return results;
+			} catch (error) {
+				database.exec("ROLLBACK");
+				throw error;
+			}
+		},
+	};
+}
+
+if (import.meta.main) {
+	const dataDir = new URL("./.data/", import.meta.url);
+	mkdirSync(dataDir, { recursive: true });
+	const database = new DatabaseSync(fileURLToPath(new URL("scores.sqlite", dataDir)));
+	const DB = createLocalBinding(database);
+	const server = createServer(async (incoming, outgoing) => {
+		try {
+			const init = { method: incoming.method, headers: incoming.headers };
+			if (incoming.method !== "GET" && incoming.method !== "HEAD") {
+				init.body = Readable.toWeb(incoming);
+				init.duplex = "half";
+			}
+			const request = new Request(new URL(incoming.url, "http://127.0.0.1:8787"), init);
+			const response = await worker.fetch(request, { DB });
+			outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+			outgoing.end(Buffer.from(await response.arrayBuffer()));
+		} catch {
+			outgoing.writeHead(500).end();
+		}
+	});
+	server.on("close", () => database.close());
+	server.listen(8787, "127.0.0.1", () => console.log("Scores API on http://127.0.0.1:8787/scores"));
+}

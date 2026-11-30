@@ -1,5 +1,6 @@
 ---
 import { getCollection } from "astro:content";
+import HomeRunner from "@/components/HomeRunner.astro";
 import PostPreview from "@/components/blog/PostPreview.astro";
 import Note from "@/components/note/Note.astro";
 import { getAllPosts } from "@/data/post";
@@ -14,7 +15,8 @@ const latestPosts = posts.filter(({ id }) => !pinnedIds.has(id)).slice(0, 6);
 const latestNotes = (await getCollection("note")).sort(collectionDateSort).slice(0, 4);
 ---
 
-<PageLayout meta={{ title: "芯片与大模型预训练" }}>
+<PageLayout compactHeader meta={{ title: "芯片与大模型预训练" }}>
+	<HomeRunner />
 	<section aria-labelledby="intro-title">
 		<h1 id="intro-title" class="title mb-8 sm:mb-10">芯片与大模型预训练</h1>
 		<p class="max-w-2xl leading-8 text-pretty">
