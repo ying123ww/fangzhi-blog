@@ -1,3 +1,22 @@
+---
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { isRunnerRecord, type RunnerRecord } from "@/utils/runnerRecord";
+import { sitePath } from "@/utils/sitePath";
+
+let snapshot: RunnerRecord | undefined;
+if (import.meta.env.PUBLIC_RUNNER_SCORES_URL) {
+	try {
+		const json: unknown = JSON.parse(await readFile(resolve("public/runner-record.json"), "utf8"));
+		if (isRunnerRecord(json)) snapshot = json;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			console.warn("Could not read the runner record snapshot", error);
+		}
+	}
+}
+---
+
 <section
 	aria-labelledby="home-runner-title"
 	class="home-runner"
@@ -9,7 +28,12 @@
 		<div class="runner-scores">
 			<span>速度 <strong data-runner-speed>1.0×</strong></span>
 			<span>得分 <strong data-runner-score>0</strong></span>
-			<span>全站最高 <strong data-runner-best>—</strong></span>
+			<span><span data-runner-best-label>全站最高</span> <strong
+				data-runner-best
+				data-checked-at={snapshot?.checkedAt}
+				data-snapshot-url={sitePath("/runner-record.json")}
+				title={snapshot && `纪录核实于 ${snapshot.checkedAt}`}
+			>{snapshot?.best ?? "—"}</strong></span>
 		</div>
 	</div>
 	<button

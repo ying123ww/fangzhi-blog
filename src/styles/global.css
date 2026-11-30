@@ -65,13 +65,9 @@
 
 @layer base {
 	html {
-		color-scheme: light dark;
+		color-scheme: light;
 		accent-color: var(--color-accent);
 		scrollbar-gutter: stable;
-
-		&[data-theme="light"] {
-			color-scheme: light;
-		}
 
 		&[data-theme="dark"] {
 			color-scheme: dark;

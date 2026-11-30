@@ -18,7 +18,7 @@ import {
 	satteriReadingTimePlugin,
 	satteriUnwrapImagesPlugin,
 } from "./src/plugins/satteri";
-import { expressiveCodeOptions, siteConfig } from "./src/site.config";
+import { expressiveCodeOptions, siteConfig, themeBackground } from "./src/site.config";
 
 // https://astro.build/config
 export default defineConfig({
@@ -57,8 +57,8 @@ export default defineConfig({
 				},
 			],
 			start_url: "./",
-			background_color: "#1d1f21",
-			theme_color: "#2bbc8a",
+			background_color: themeBackground.light,
+			theme_color: themeBackground.light,
 			display: "standalone",
 			config: {
 				insertFaviconLinks: false,

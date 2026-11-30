@@ -1,31 +1,48 @@
-<script is:inline>
-	const themeKey = "fangzhi-theme";
+---
+import { themeBackground } from "@/site.config";
+---
 
-	function applyStoredTheme() {
-		let theme = "dark";
-		try {
-			if (localStorage.getItem(themeKey) === "light") theme = "light";
-		} catch {
-			// The site defaults to dark when storage is unavailable.
+<script is:inline define:vars={{ themeBackground }}>
+	(() => {
+		// Fangzhi only writes this key on an explicit choice. Upstream's "theme" key also saved system defaults.
+		const themeKey = "fangzhi-theme";
+		const root = document.documentElement;
+		const colorMeta = document.querySelector('meta[name="theme-color"]');
+
+		function applyTheme(theme) {
+			root.dataset.theme = theme;
+			colorMeta?.setAttribute("content", themeBackground[theme]);
+			document.dispatchEvent(new Event("theme-applied"));
 		}
-		document.documentElement.dataset.theme = theme;
-	}
 
-	applyStoredTheme();
-
-	window.addEventListener("pageshow", (event) => {
-		if (event.persisted) applyStoredTheme();
-	});
-
-	document.addEventListener("theme-change", (event) => {
-		const theme = event.detail.theme;
-		if (theme !== "light" && theme !== "dark") return;
-
-		document.documentElement.dataset.theme = theme;
-		try {
-			localStorage.setItem(themeKey, theme);
-		} catch {
-			// The selected theme applies to the current page.
+		function applyStoredTheme() {
+			try {
+				applyTheme(localStorage.getItem(themeKey) === "dark" ? "dark" : "light");
+			} catch {
+				// Keep the rendered default or the choice made on this page.
+			}
 		}
-	});
+
+		applyStoredTheme();
+
+		window.addEventListener("pageshow", (event) => {
+			if (event.persisted) applyStoredTheme();
+		});
+
+		window.addEventListener("storage", (event) => {
+			if (event.key === themeKey || event.key === null) applyStoredTheme();
+		});
+
+		document.addEventListener("theme-change", (event) => {
+			const theme = event.detail?.theme;
+			if (theme !== "light" && theme !== "dark") return;
+
+			applyTheme(theme);
+			try {
+				localStorage.setItem(themeKey, theme);
+			} catch {
+				// The selected theme applies to the current page.
+			}
+		});
+	})();
 </script>

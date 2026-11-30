@@ -1,6 +1,8 @@
 import type { AstroExpressiveCodeOptions } from "astro-expressive-code";
 import type { SiteConfig } from "@/types";
 
+export const themeBackground = { light: "#fafafa", dark: "#1d1f21" } as const;
+
 export const siteConfig: SiteConfig = {
 	url: process.env.SITE_URL || "http://127.0.0.1:4321/",
 	/*

@@ -1,5 +1,5 @@
 <theme-toggle class="ms-2 sm:ms-4">
-	<button class="hover:text-accent relative h-9 w-9 cursor-pointer p-2" type="button">
+	<button aria-checked="false" class="hover:text-accent relative h-9 w-9 cursor-pointer p-2" role="switch" type="button">
 		<span class="sr-only">深色主题</span>
 		<svg
 			aria-hidden="true"
@@ -53,7 +53,6 @@
 </theme-toggle>
 
 <script>
-	// Note that if you fire the theme-change event outside of this component, it will not be reflected in the button's aria-checked attribute. You will need to add an event listener if you want that.
 	import { rootInDarkMode } from "@/utils/domElement";
 
 	class ThemeToggle extends HTMLElement {
@@ -62,23 +61,20 @@
 			const button = this.querySelector<HTMLButtonElement>("button");
 
 			if (button) {
-				// set aria role value
-				button.setAttribute("role", "switch");
-				button.setAttribute("aria-checked", String(rootInDarkMode()));
+				const syncToggle = () => button.setAttribute("aria-checked", String(rootInDarkMode()));
+				syncToggle();
+				document.addEventListener("theme-applied", syncToggle);
 
 				// button event
 				button.addEventListener("click", () => {
 					// invert theme
-					let themeChangeEvent = new CustomEvent("theme-change", {
+					const themeChangeEvent = new CustomEvent("theme-change", {
 						detail: {
 							theme: rootInDarkMode() ? "light" : "dark",
 						},
 					});
 					// dispatch event -> ThemeProvider.astro
 					document.dispatchEvent(themeChangeEvent);
-
-					// set the aria-checked attribute
-					button.setAttribute("aria-checked", String(rootInDarkMode()));
 				});
 			} else {
 				console.warn("Theme Toggle: No button found");

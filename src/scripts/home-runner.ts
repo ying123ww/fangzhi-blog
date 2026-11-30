@@ -153,24 +153,35 @@ function drawEnergy(context: CanvasRenderingContext2D, x: number, y: number, pal
 
 export function mountRunner(root: HTMLElement): void {
 	if (mounted.has(root)) return;
+	const bestOutput = root.querySelector<HTMLElement>("[data-runner-best]");
+	if (!bestOutput) return;
+	mounted.add(root);
+	let onRecord: ((runId: string) => void) | undefined;
+	const scores = mountRunnerScores(root, bestOutput, (runId) => onRecord?.(runId));
+
 	const canvas = root.querySelector<HTMLCanvasElement>("canvas[data-runner-canvas]");
 	const field = root.querySelector<HTMLButtonElement>("[data-runner-field]");
 	const duckButton = root.querySelector<HTMLButtonElement>("[data-runner-duck]");
 	const overlay = root.querySelector<HTMLElement>("[data-runner-overlay]");
 	const scoreOutput = root.querySelector<HTMLElement>("[data-runner-score]");
-	const bestOutput = root.querySelector<HTMLElement>("[data-runner-best]");
 	const speedOutput = root.querySelector<HTMLElement>("[data-runner-speed]");
 	const status = root.querySelector<HTMLElement>("[data-runner-status]");
-	if (!canvas || !field || !overlay || !scoreOutput || !bestOutput || !status) return;
+	if (!field || !overlay || !scoreOutput || !status) return;
 
-	const context = canvas.getContext("2d", { alpha: false });
-	if (!context) {
+	let context: CanvasRenderingContext2D | null = null;
+	try {
+		context = canvas?.getContext("2d", { alpha: false }) ?? null;
+	} catch {
+		// Some embedded browsers block canvas access entirely.
+	}
+	if (!context || !canvas) {
 		field.disabled = true;
+		field.setAttribute("aria-label", "游戏暂不可用");
 		if (duckButton) duckButton.disabled = true;
+		overlay.textContent = "游戏暂不可用";
 		status.textContent = "当前浏览器无法显示游戏。";
 		return;
 	}
-	mounted.add(root);
 
 	let state: State = "idle";
 	let palette = readPalette(root);
@@ -194,8 +205,8 @@ export function mountRunner(root: HTMLElement): void {
 	let displayedSpeed = "";
 	let settledRunId: string | undefined;
 	let fireworksTime = 0;
-	const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-	const scores = mountRunnerScores(root, bestOutput, celebrateRecord);
+	const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+	onRecord = celebrateRecord;
 
 	const playerX = () => Math.min(62, width * 0.17);
 	const isCrouched = () => duckHeld && lift === 0;
@@ -206,7 +217,7 @@ export function mountRunner(root: HTMLElement): void {
 	const isCelebrating = () => root.dataset.celebration === "fireworks";
 
 	function shouldAnimateCelebration(): boolean {
-		if (reducedMotion.matches || document.hidden || !windowFocused) return false;
+		if (reducedMotion?.matches !== false || document.hidden || !windowFocused) return false;
 		const bounds = field!.getBoundingClientRect();
 		return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.left < window.innerWidth &&
 			bounds.bottom > 0 && bounds.top < window.innerHeight;
@@ -514,11 +525,19 @@ export function mountRunner(root: HTMLElement): void {
 		schedule();
 	});
 	window.addEventListener("resize", resize);
-	new ResizeObserver(resize).observe(canvas);
-	new MutationObserver(() => {
+	if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(canvas);
+	const redrawTheme = () => {
 		palette = readPalette(root);
 		draw();
-	}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+	};
+	if (typeof MutationObserver === "function") {
+		new MutationObserver(redrawTheme).observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ["data-theme", "class"],
+		});
+	} else {
+		document.addEventListener("theme-applied", redrawTheme);
+	}
 
 	setState("idle");
 	scoreOutput.textContent = "0";

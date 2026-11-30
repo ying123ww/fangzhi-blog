@@ -1,20 +1,16 @@
+import { isRunnerRecord, isRunnerScore, type RunnerRecord } from "@/utils/runnerRecord";
+
 const LOCAL_SCORES_URL = "http://127.0.0.1:8787/scores";
 const POLL_MS = 30_000;
+const SNAPSHOT_POLL_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 8_000;
-const MAX_SCORE = 2_147_483_647;
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type Run = { runId: string; score: number };
 type ScoresResult = { best: number | null; isRecord: boolean } | "conflict";
 
-function isScore(value: unknown): value is number {
-	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_SCORE;
-}
-
-function getScoresUrl(): string | undefined {
-	if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
-		return LOCAL_SCORES_URL;
-	}
+function getScoresUrl(localPreview: boolean): string | undefined {
+	if (localPreview) return LOCAL_SCORES_URL;
 	try {
 		const url = new URL(import.meta.env.PUBLIC_RUNNER_SCORES_URL);
 		if (url.protocol !== "https:" || url.username || url.password) return;
@@ -49,7 +45,7 @@ async function requestScores(url: string, run?: Run): Promise<ScoresResult> {
 		if (!result || typeof result !== "object" || !("best" in result)) {
 			throw new Error("Invalid score response");
 		}
-		if (result.best !== null && !isScore(result.best)) throw new Error("Invalid best score");
+		if (result.best !== null && !isRunnerScore(result.best)) throw new Error("Invalid best score");
 		return { best: result.best, isRecord: "isRecord" in result && result.isRecord === true };
 	} finally {
 		window.clearTimeout(timeout);
@@ -61,26 +57,32 @@ export function mountRunnerScores(
 	bestOutput: HTMLElement,
 	onRecord: (runId: string) => void,
 ): { submit(score: number): string | undefined } {
-	const url = getScoresUrl();
+	const localPreview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+	const url = getScoresUrl(localPreview);
 	const syncOutput = root.querySelector<HTMLElement>("[data-runner-sync]");
-	bestOutput.textContent = "—";
-	if (!url) {
-		return {
-			submit() {
-				if (syncOutput) syncOutput.textContent = "本局得分暂无法同步。";
-				return undefined;
-			},
-		};
+	const snapshotUrl = localPreview ? undefined : bestOutput.dataset.snapshotUrl;
+	const initialText = bestOutput.textContent?.trim() ?? "";
+	const embedded = {
+		best: initialText === "—" ? null : Number(initialText),
+		checkedAt: bestOutput.dataset.checkedAt,
+	};
+	let confirmed: RunnerRecord | undefined = !localPreview && isRunnerRecord(embedded) ? embedded : undefined;
+	if (localPreview) {
+		const label = root.querySelector("[data-runner-best-label]");
+		if (label) label.textContent = "本地最高";
+		bestOutput.textContent = "—";
+		bestOutput.removeAttribute("title");
 	}
 
-	const storagePrefix = `fangzhi-runner-pending:${encodeURIComponent(url)}:`;
+	const storagePrefix = `fangzhi-runner-pending:${encodeURIComponent(url ?? "")}:`;
 	const memory = new Map<string, number>();
 	const acknowledged = new Set<string>();
-	let best: number | null = null;
+	let liveBest: number | null | undefined;
+	let lastSnapshotCheck = -Infinity;
 	let reading = false;
 	let sending = false;
 	let rejected = false;
-	let networkError = false;
+	let networkError = !url;
 	let sequence = 0;
 	let latestStatusSequence = 0;
 	let lastSubmittedId: string | undefined;
@@ -96,7 +98,7 @@ export function mountRunnerScores(
 				const raw = localStorage.getItem(key);
 				if (raw === null || !/^\d+$/.test(raw)) continue;
 				const score = Number(raw);
-				if (isScore(score)) pending.set(runId, score);
+				if (isRunnerScore(score)) pending.set(runId, score);
 			}
 		} catch {
 			// Continue with the in-memory queue if browser storage is blocked.
@@ -107,13 +109,19 @@ export function mountRunnerScores(
 	function writeStatus() {
 		if (!syncOutput) return;
 		const count = pendingRuns().size;
-		const message = count > 0
+		const queueMessage = count > 0
 			? `${count} 局得分待同步。`
-			: rejected
-				? "有一局得分未同步。"
-				: networkError
-					? "暂无法获取全站纪录。"
-					: "";
+			: rejected ? "有一局得分未同步。" : "";
+		let connectionMessage = "";
+		if (networkError) {
+			if (!localPreview && confirmed) {
+				const when = new Date(confirmed.checkedAt).toLocaleString("zh-CN", { hour12: false });
+				connectionMessage = `实时成绩暂未连通。上次核实全站纪录的时间为 ${when}。`;
+			} else {
+				connectionMessage = localPreview ? "本地计分服务暂未连通。" : "全站纪录暂时无法读取。";
+			}
+		}
+		const message = queueMessage + connectionMessage;
 		if (syncOutput.textContent !== message) syncOutput.textContent = message;
 	}
 
@@ -124,9 +132,30 @@ export function mountRunnerScores(
 	}
 
 	function showBest(value: number | null) {
-		if (value === null || (best !== null && value <= best)) return;
-		best = value;
-		bestOutput.textContent = String(value);
+		if (liveBest != null && (value === null || value < liveBest)) return;
+		liveBest = value;
+		confirmed = { best: value, checkedAt: new Date().toISOString() };
+		bestOutput.textContent = value === null ? "—" : String(value);
+		bestOutput.removeAttribute("title");
+	}
+
+	async function refreshSnapshot() {
+		if (!snapshotUrl || Date.now() - lastSnapshotCheck < SNAPSHOT_POLL_MS) return;
+		lastSnapshotCheck = Date.now();
+		try {
+			const response = await fetch(snapshotUrl, { cache: "no-cache", mode: "same-origin" });
+			if (!response.ok) return;
+			const snapshot: unknown = await response.json();
+			if (!networkError || !isRunnerRecord(snapshot)) return;
+			if (confirmed && Date.parse(snapshot.checkedAt) <= Date.parse(confirmed.checkedAt)) return;
+			if (liveBest != null && (snapshot.best === null || snapshot.best < liveBest)) return;
+			confirmed = snapshot;
+			bestOutput.textContent = snapshot.best === null ? "—" : String(snapshot.best);
+			bestOutput.title = `纪录核实于 ${snapshot.checkedAt}`;
+			writeStatus();
+		} catch {
+			// The homepage already contains the most recent record from its build.
+		}
 	}
 
 	function clearRun(runId: string) {
@@ -140,6 +169,10 @@ export function mountRunnerScores(
 
 	async function refresh() {
 		if (reading) return;
+		if (!url) {
+			void refreshSnapshot();
+			return;
+		}
 		reading = true;
 		const request = ++sequence;
 		try {
@@ -148,6 +181,7 @@ export function mountRunnerScores(
 			setNetworkStatus(request, false);
 		} catch {
 			setNetworkStatus(request, true);
+			void refreshSnapshot();
 		} finally {
 			reading = false;
 			writeStatus();
@@ -155,7 +189,7 @@ export function mountRunnerScores(
 	}
 
 	async function flush() {
-		if (sending || navigator.onLine === false || document.hidden) return;
+		if (!url || sending || navigator.onLine === false || document.hidden) return;
 		sending = true;
 		try {
 			for (;;) {
@@ -208,7 +242,12 @@ export function mountRunnerScores(
 
 	return {
 		submit(score) {
-			if (!isScore(score)) return;
+			if (!isRunnerScore(score)) return;
+			if (!url) {
+				rejected = true;
+				writeStatus();
+				return;
+			}
 			let runId: string;
 			try {
 				runId = crypto.randomUUID();

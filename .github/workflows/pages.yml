@@ -4,42 +4,72 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
 
 concurrency:
   group: github-pages
-  cancel-in-progress: false
+  queue: max
+
+env:
+  PUBLIC_RUNNER_SCORES_URL: https://fangzhi-runner-scores.mysticbugle3.chatgpt.site/scores
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.record.outputs.publish }}
     permissions:
       contents: read
       pages: read
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
       - uses: actions/configure-pages@v5
         id: pages
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: public/runner-record.json
+          key: runner-record-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: runner-record-v1-
+      - name: Check the global record
+        id: record
+        run: node scripts/runner-record-snapshot.mjs
+        env:
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
       - run: npm install --global pnpm@11.25.0
+        if: steps.record.outputs.publish == 'true'
       - run: pnpm install --frozen-lockfile --ignore-scripts
+        if: steps.record.outputs.publish == 'true'
       - run: pnpm build
+        if: steps.record.outputs.publish == 'true'
         env:
           SITE_URL: ${{ steps.pages.outputs.origin }}
           SITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-          PUBLIC_RUNNER_SCORES_URL: https://fangzhi-runner-scores.mysticbugle3.chatgpt.site/scores
           ASTRO_TELEMETRY_DISABLED: '1'
       - uses: actions/upload-pages-artifact@v4
+        if: steps.record.outputs.publish == 'true'
         with:
           path: dist
+      - uses: actions/cache/save@v5
+        if: steps.record.outputs.publish == 'true' && steps.record.outputs.has_snapshot == 'true'
+        continue-on-error: true
+        with:
+          path: public/runner-record.json
+          key: runner-record-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    if: needs.build.outputs.publish == 'true'
     permissions:
       pages: write
       id-token: write
