@@ -5,12 +5,14 @@ export class RunnerHttpError extends Error {
 	readonly status: number;
 	readonly code: string | undefined;
 	readonly retryAfter: number;
+	readonly hasRetryAfter: boolean;
 
-	constructor(status: number, code: string | undefined, retryAfter: number) {
+	constructor(status: number, code: string | undefined, retryAfterHeader: string | null) {
 		super("Runner request failed");
 		this.status = status;
 		this.code = code;
-		this.retryAfter = retryAfter;
+		this.retryAfter = retryDelay(retryAfterHeader);
+		this.hasRetryAfter = retryAfterHeader !== null;
 	}
 }
 
@@ -25,7 +27,10 @@ function retryDelay(value: string | null): number {
 export async function requestRunnerJson(
 	url: string,
 	payload?: object,
-	sameOrigin = false,
+	{
+		sameOrigin = false,
+		timeoutMs = REQUEST_TIMEOUT_MS,
+	}: { sameOrigin?: boolean; timeoutMs?: number } = {},
 ): Promise<unknown> {
 	const controller = typeof AbortController === "function" ? new AbortController() : undefined;
 	let timer: number | undefined;
@@ -33,7 +38,7 @@ export async function requestRunnerJson(
 		timer = window.setTimeout(() => {
 			controller?.abort();
 			reject(new Error("Runner request timed out"));
-		}, REQUEST_TIMEOUT_MS);
+		}, timeoutMs);
 	});
 	const request = async () => {
 		const response = await fetch(url, {
@@ -60,11 +65,7 @@ export async function requestRunnerJson(
 				json && typeof json === "object" && "error" in json && typeof json.error === "string"
 					? json.error
 					: undefined;
-			throw new RunnerHttpError(
-				response.status,
-				code,
-				retryDelay(response.headers.get("Retry-After")),
-			);
+			throw new RunnerHttpError(response.status, code, response.headers.get("Retry-After"));
 		}
 		return json;
 	};
