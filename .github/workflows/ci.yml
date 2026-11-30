@@ -31,9 +31,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-        # use astro check for issues
-      - name: Run Astro check
-        run: pnpm astro check
+      - name: Test scoring and record snapshots
+        run: node --test tests/runner-scores.test.mjs worker/scores/scores.test.mjs scripts/runner-record-snapshot.test.mjs
+
+      - name: Run type and code checks
+        run: pnpm run check
 
         # ensure build works
       - name: Run Astro build

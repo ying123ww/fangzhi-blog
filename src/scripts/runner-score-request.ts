@@ -57,9 +57,13 @@ export async function requestRunnerJson(
 				: {}),
 		});
 
-		const json: unknown = response.headers.get("content-type")?.startsWith("application/json")
-			? await response.json().catch(() => undefined)
-			: undefined;
+		const contentType = response.headers
+			.get("content-type")
+			?.split(";", 1)[0]
+			?.trim()
+			.toLowerCase();
+		const json: unknown =
+			contentType === "application/json" ? await response.json().catch(() => undefined) : undefined;
 		if (!response.ok) {
 			const code =
 				json && typeof json === "object" && "error" in json && typeof json.error === "string"

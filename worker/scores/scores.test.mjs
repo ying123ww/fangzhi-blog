@@ -10,10 +10,17 @@ function scoreClient(database) {
 	const DB = createLocalBinding(database);
 	const env = { DB, RUNNER_SIGNING_KEY: randomBytes(32).toString("base64url") };
 	const origin = "https://ying123ww.github.io";
-	const api = (init, path = "/scores") => worker.fetch(new Request("https://scores.example" + path, init), env);
-	const post = (path, body) => api({
-		method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
-	}, path);
+	const api = (init, path = "/scores") =>
+		worker.fetch(new Request("https://scores.example" + path, init), env);
+	const post = (path, body) =>
+		api(
+			{
+				method: "POST",
+				headers: { Origin: origin, "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+			},
+			path,
+		);
 	const start = (runId) => post("/runs/start", { runId });
 	const settle = (runId, score, ticket) => post("/scores", { runId, score, ticket });
 	const submit = async (runId, score) => {
@@ -32,8 +39,12 @@ test("anonymous completed runs share a high score and retry idempotently", async
 	assert.deepEqual(await (await read()).json(), { best: null });
 	assert.deepEqual(await (await submit(randomUUID(), 0)).json(), { best: 0, isRecord: true });
 	const first = randomUUID();
-	const simultaneous = await Promise.all([submit(first, 82), submit(first, 82), submit(randomUUID(), 82)]);
-	assert(simultaneous.every(r => r.status === 200));
+	const simultaneous = await Promise.all([
+		submit(first, 82),
+		submit(first, 82),
+		submit(randomUUID(), 82),
+	]);
+	assert(simultaneous.every((r) => r.status === 200));
 	for (const response of simultaneous) {
 		assert.deepEqual(await response.json(), { best: 82, isRecord: true });
 	}
@@ -42,13 +53,32 @@ test("anonymous completed runs share a high score and retry idempotently", async
 	assert.equal(best.headers.get("Access-Control-Allow-Origin"), origin);
 	assert.deepEqual(await best.json(), { best: 82 });
 	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores").get().n, 3);
-	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores WHERE score = 82").get().n, 2);
-	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores WHERE score = 0").get().n, 1);
+	assert.equal(
+		database.prepare("SELECT COUNT(*) AS n FROM runner_scores WHERE score = 82").get().n,
+		2,
+	);
+	assert.equal(
+		database.prepare("SELECT COUNT(*) AS n FROM runner_scores WHERE score = 0").get().n,
+		1,
+	);
 	assert.equal((await submit(randomUUID(), "100")).status, 400);
 	assert.equal((await submit(randomUUID(), -1)).status, 400);
 	assert.equal((await submit("bad-id", 10)).status, 400);
-	assert.equal((await api({ method: "POST", headers: { "Content-Type": "application/json" }, body: " ".repeat(513) })).status, 413);
-	assert.equal((await api({ method: "POST", headers: { Origin: "https://another.example" }, body: "{}" })).status, 403);
+	assert.equal(
+		(
+			await api({
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: " ".repeat(513),
+			})
+		).status,
+		413,
+	);
+	assert.equal(
+		(await api({ method: "POST", headers: { Origin: "https://another.example" }, body: "{}" }))
+			.status,
+		403,
+	);
 	assert.equal((await api({ method: "OPTIONS", headers: { Origin: origin } })).status, 204);
 	const lower = randomUUID();
 	assert.deepEqual(await (await submit(lower, 81)).json(), { best: 82, isRecord: false });
@@ -71,12 +101,13 @@ test("existing scores survive migration without becoming newly awarded records",
 	assert.deepEqual(await (await submit(randomUUID(), 38)).json(), { best: 38, isRecord: true });
 	assert.deepEqual(await (await submit(randomUUID(), 40)).json(), { best: 40, isRecord: true });
 	assert.deepEqual(await (await scoreClient(database).settle(legacyRun, 38)).json(), {
-		best: 40, isRecord: false,
+		best: 40,
+		isRecord: false,
 	});
 	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores").get().n, 3);
 });
 
-test("a signed anonymous start binds a run to its server clock; stored receipts survive expiry", async t => {
+test("a signed anonymous start binds a run to its server clock; stored receipts survive expiry", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-04-01T12:00:00Z") });
 	const database = new DatabaseSync(":memory:");
 	t.after(() => database.close());
@@ -100,49 +131,62 @@ test("a signed anonymous start binds a run to its server clock; stored receipts 
 	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores").get().n, 1);
 });
 
-test("anonymous starts share a minute allowance and a limited finish can retry", async t => {
+test("a busy start or finish queue leaves capacity for the other stage", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-05-01T12:00:25Z") });
 	const database = new DatabaseSync(":memory:");
 	t.after(() => database.close());
 	const { start, settle, read } = scoreClient(database);
 	const runId = randomUUID();
 	const { ticket } = await (await start(runId)).json();
-	for (let slot = 1; slot < 120; slot++) {
+	for (let slot = 1; slot < 60; slot++) {
 		assert.equal((await start(randomUUID())).status, 200);
 	}
-	const limited = await settle(runId, 20, ticket);
+	const limited = await start(randomUUID());
 	assert.equal(limited.status, 429);
 	assert.equal(limited.headers.get("Retry-After"), "35");
 	assert.equal(limited.headers.get("Access-Control-Expose-Headers"), "Retry-After");
 	assert.deepEqual(await (await read()).json(), { best: null });
+	assert.deepEqual(await (await settle(runId, 20, ticket)).json(), { best: 20, isRecord: true });
 	t.mock.timers.tick(35_000);
+	for (let slot = 0; slot < 60; slot++) {
+		assert.equal((await settle(runId, 20, ticket)).status, 200);
+	}
+	const limitedFinish = await settle(runId, 20, ticket);
+	assert.equal(limitedFinish.status, 429);
+	assert.equal(limitedFinish.headers.get("Retry-After"), "60");
+	assert.equal((await start(randomUUID())).status, 200);
+	t.mock.timers.tick(60_000);
 	assert.deepEqual(await (await settle(runId, 20, ticket)).json(), { best: 20, isRecord: true });
 });
 
-test("score reads coalesce per binding, expire, and do not cache failures or CORS headers", async t => {
+test("an interrupted reader does not block another visitor or discard their cached score", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-06-01T12:00:00Z") });
 	let queries = 0;
 	let available = true;
-	const result = Promise.withResolvers();
+	const interrupted = Promise.withResolvers();
 	const DB = {
-		prepare: () => ({ first: async () => {
-			queries++;
-			if (!available) throw new Error("Unavailable");
-			return result.promise;
-		} }),
+		prepare: () => ({
+			first: async () => {
+				queries++;
+				if (queries === 1) return interrupted.promise;
+				if (!available) throw new Error("Unavailable");
+				return { best: 10 };
+			},
+		}),
 	};
-	const read = (database, origin = "https://ying123ww.github.io") => worker.fetch(
-		new Request("https://scores.example/scores", { headers: { Origin: origin } }), { DB: database },
-	);
+	const read = (database, origin = "https://ying123ww.github.io") =>
+		worker.fetch(new Request("https://scores.example/scores", { headers: { Origin: origin } }), {
+			DB: database,
+		});
 	const first = read(DB);
-	const second = read(DB, "http://localhost:4321");
-	result.resolve({ best: 10 });
-	const responses = await Promise.all([first, second]);
-	assert.equal(queries, 1);
-	assert.equal(responses[1].headers.get("Access-Control-Allow-Origin"), "http://localhost:4321");
-	assert.equal(responses[0].headers.get("X-Content-Type-Options"), "nosniff");
+	const second = await read(DB, "http://localhost:4321");
+	assert.equal(second.headers.get("Access-Control-Allow-Origin"), "http://localhost:4321");
+	assert.equal(second.headers.get("X-Content-Type-Options"), "nosniff");
+	assert.deepEqual(await second.json(), { best: 10 });
+	interrupted.reject(new Error("First visitor disconnected"));
+	assert.equal((await first).status, 503);
 	assert.deepEqual(await (await read(DB)).json(), { best: 10 });
-	assert.equal(queries, 1);
+	assert.equal(queries, 2);
 	const otherDb = { prepare: () => ({ first: () => ({ best: null }) }) };
 	assert.deepEqual(await (await read(otherDb)).json(), { best: null });
 	t.mock.timers.tick(8000);
@@ -150,5 +194,5 @@ test("score reads coalesce per binding, expire, and do not cache failures or COR
 	assert.equal((await read(DB)).status, 503);
 	available = true;
 	assert.deepEqual(await (await read(DB)).json(), { best: 10 });
-	assert.equal(queries, 3);
+	assert.equal(queries, 4);
 });

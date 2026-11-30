@@ -24,8 +24,6 @@
 		"astro": "7.4.13",
 		"astro-expressive-code": "^0.44.2",
 		"astro-icon": "^1.2.0",
-		"astro-robots-txt": "^1.0.0",
-		"astro-webmanifest": "^1.0.0",
 		"cssnano": "^9.0.4",
 		"hastscript": "^9.0.0",
 		"katex": "^0.19.1",

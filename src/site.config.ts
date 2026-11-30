@@ -7,7 +7,7 @@ export const siteConfig: SiteConfig = {
 	url: process.env.SITE_URL || "http://127.0.0.1:4321/",
 	/*
 		- Used to construct the meta title property found in src/components/BaseHead.astro L:11
-		- The webmanifest name found in astro.config.ts L:42
+		- The app name in the generated web manifest
 		- The link value found in src/components/layout/Header.astro L:35
 		- In the footer found in src/components/layout/Footer.astro L:12
 	*/
@@ -16,7 +16,7 @@ export const siteConfig: SiteConfig = {
 	author: "方知",
 	// Used as the default description meta property and webmanifest description
 	description: "方知的技术博客，关注芯片与大模型预训练。",
-	// HTML lang property, found in src/layouts/Base.astro L:18 & astro.config.ts L:48
+	// Language used in the HTML document and web manifest
 	lang: "zh-CN",
 	// Meta property, found in src/components/BaseHead.astro L:42
 	ogLocale: "zh_CN",

@@ -26,7 +26,8 @@ export function createLocalBinding(database) {
 
 	function prepare(sql, values = []) {
 		return {
-			sql, values,
+			sql,
+			values,
 			bind: (...args) => prepare(sql, args),
 			first: () => database.prepare(sql).get(...values),
 		};

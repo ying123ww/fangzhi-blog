@@ -18,8 +18,7 @@ export type Props = InferGetStaticPropsType<typeof getStaticPaths>;
 const { note } = Astro.props;
 
 const meta = {
-	description:
-		note.data.description || `方知的手记：${note.data.title}`,
+	description: note.data.description || `方知的手记：${note.data.title}`,
 	title: note.data.title,
 };
 ---

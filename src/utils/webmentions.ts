@@ -130,7 +130,9 @@ export async function getWebmentionsForUrl(url: string) {
 	if (!webMentionsPromise) webMentionsPromise = getAndCacheWebmentions();
 	const webMentions = await webMentionsPromise;
 	return webMentions.children
-		.filter((entry) => entry["wm-target"] === url && !entry["wm-private"] && publicWebUrl(entry.url))
+		.filter(
+			(entry) => entry["wm-target"] === url && !entry["wm-private"] && publicWebUrl(entry.url),
+		)
 		.map((entry) => ({
 			...entry,
 			author: entry.author && {

@@ -4,25 +4,16 @@ const bestByDatabase = new WeakMap();
 
 async function readBest(db) {
 	const cached = bestByDatabase.get(db);
-	if (cached?.pending) return cached.pending;
 	if (cached && Date.now() < cached.expires) return cached.best;
 
-	const entry = {};
+	// Each invocation owns its D1 operation. A disconnected reader must not hold
+	// up another visitor. Later reads and writes can replace this cache entry.
+	const entry = { expires: 0 };
 	bestByDatabase.set(db, entry);
-	entry.pending = Promise.resolve().then(async () => {
-		const { best } = await db.prepare(BEST_SQL).first();
-		entry.best = best;
-		entry.expires = Date.now() + BEST_TTL_MS;
-		return best;
-	});
-	try {
-		return await entry.pending;
-	} catch (error) {
-		if (bestByDatabase.get(db) === entry) bestByDatabase.delete(db);
-		throw error;
-	} finally {
-		delete entry.pending;
-	}
+	const { best } = await db.prepare(BEST_SQL).first();
+	entry.best = best;
+	entry.expires = Date.now() + BEST_TTL_MS;
+	return best;
 }
 const RECEIPT_SQL = `SELECT score, is_record, (SELECT MAX(score) FROM runner_scores) AS best
 	FROM runner_scores WHERE run_id = ?`;
@@ -38,24 +29,27 @@ const encoder = new TextEncoder();
 // Allow for network latency at start, frame rounding, and future minor tuning.
 const MAX_POINTS_PER_SECOND = 45;
 const START_ALLOWANCE = 125;
-const postCounts = new Map();
+const postCounts = { start: new Map(), finish: new Map() };
 let rateMinute = -1;
-let postTotal = 0;
+const postTotal = { start: 0, finish: 0 };
 
-function retryAfter(request, now) {
+function retryAfter(request, now, stage) {
 	const minute = Math.floor(now / 60_000);
 	if (minute !== rateMinute) {
-		postCounts.clear();
-		postTotal = 0;
+		postCounts.start.clear();
+		postCounts.finish.clear();
+		postTotal.start = postTotal.finish = 0;
 		rateMinute = minute;
 	}
 	const peer = request.cf && request.headers.get("CF-Connecting-IP");
+	const counts = postCounts[stage];
 	let bucket = peer && peer.length <= 45 ? peer : "unknown";
-	if (!postCounts.has(bucket) && postCounts.size >= 1024) bucket = "unknown";
-	const count = postCounts.get(bucket) || 0;
-	if (count >= 120 || postTotal >= 2400) return 60 - Math.floor(now / 1000) % 60;
-	postCounts.set(bucket, count + 1);
-	postTotal++;
+	if (!counts.has(bucket) && counts.size >= 1024) bucket = "unknown";
+	const count = counts.get(bucket) || 0;
+	// A backlog of finishes and a burst of new starts need independent budgets.
+	if (count >= 60 || postTotal[stage] >= 1200) return 60 - (Math.floor(now / 1000) % 60);
+	counts.set(bucket, count + 1);
+	postTotal[stage]++;
 	return 0;
 }
 
@@ -63,8 +57,13 @@ async function signingKey(env) {
 	if (typeof env.RUNNER_SIGNING_KEY !== "string" || env.RUNNER_SIGNING_KEY.length < 32) {
 		throw new Error("Signing unavailable");
 	}
-	return crypto.subtle.importKey("raw", encoder.encode(env.RUNNER_SIGNING_KEY),
-		{ name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+	return crypto.subtle.importKey(
+		"raw",
+		encoder.encode(env.RUNNER_SIGNING_KEY),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign", "verify"],
+	);
 }
 
 function signedData(runId, start) {
@@ -74,7 +73,10 @@ function signedData(runId, start) {
 async function startRun(env, runId, now) {
 	const signature = await crypto.subtle.sign("HMAC", await signingKey(env), signedData(runId, now));
 	const bytes = new Uint8Array(signature);
-	const mac = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+	const mac = btoa(String.fromCharCode(...bytes))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replaceAll("=", "");
 	return { ticket: `${now}.${mac}`, expiresAt: new Date(now + TICKET_LIFETIME).toISOString() };
 }
 
@@ -83,11 +85,18 @@ async function ticketError(env, run, now) {
 	const parts = typeof run.ticket === "string" && /^(\d{13})\.([\w-]{43})$/.exec(run.ticket);
 	if (!parts) return { error: "invalid_ticket", status: 403 };
 	const start = Number(parts[1]);
-	const mac = Uint8Array.from(atob(parts[2].replaceAll("-", "+").replaceAll("_", "/") + "="), c => c.charCodeAt(0));
-	const valid = await crypto.subtle.verify("HMAC", await signingKey(env), mac, signedData(run.runId, start));
+	const mac = Uint8Array.from(atob(parts[2].replaceAll("-", "+").replaceAll("_", "/") + "="), (c) =>
+		c.charCodeAt(0),
+	);
+	const valid = await crypto.subtle.verify(
+		"HMAC",
+		await signingKey(env),
+		mac,
+		signedData(run.runId, start),
+	);
 	if (!valid || start > now + 5000) return { error: "invalid_ticket", status: 403 };
 	if (now - start >= TICKET_LIFETIME) return { error: "ticket_expired", status: 410 };
-	if (run.score > Math.max(0, now - start) / 1000 * MAX_POINTS_PER_SECOND + START_ALLOWANCE) {
+	if (run.score > (Math.max(0, now - start) / 1000) * MAX_POINTS_PER_SECOND + START_ALLOWANCE) {
 		return { error: "score_out_of_range", status: 422 };
 	}
 	return null;
@@ -100,7 +109,9 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 async function readRun(request, starting) {
-	if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+	if (
+		request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json"
+	) {
 		return { error: "expected_json", status: 415 };
 	}
 	if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
@@ -141,7 +152,11 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		const origin = request.headers.get("origin");
-		const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Vary: "Origin" });
+		const headers = new Headers({
+			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
+			Vary: "Origin",
+		});
 		const json = (body, status = 200) => Response.json(body, { headers, status });
 		const starting = url.pathname === "/runs/start";
 		if (!starting && url.pathname !== "/scores") return json({ error: "not_found" }, 404);
@@ -167,7 +182,7 @@ export default {
 			if (request.method === "GET") {
 				return json({ best: await readBest(env.DB) });
 			}
-			const wait = retryAfter(request, Date.now());
+			const wait = retryAfter(request, Date.now(), starting ? "start" : "finish");
 			if (wait) {
 				headers.set("Retry-After", String(wait));
 				return json({ error: "rate_limited" }, 429);

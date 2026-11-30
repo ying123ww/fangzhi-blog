@@ -61,12 +61,40 @@ function drawDragon(
 		for (const rectangle of rectangles) context.fillRect(...rectangle);
 	};
 	if (crouched) {
-		paint(palette.dragonDark, [[0, -9, 8, 3], [6, -7, 15, 4], [13, -12, 24, 10], [30, -11, 15, 8]]);
-		paint(palette.dragon, [[4, -8, 7, 2], [14, -11, 19, 6], [26, -10, 16, 6], [39, -8, 6, 4]]);
-		paint("#ed935a", [[27, -14, 3, 3], [32, -14, 3, 3], [30, -6, 6, 3]]);
+		paint(palette.dragonDark, [
+			[0, -9, 8, 3],
+			[6, -7, 15, 4],
+			[13, -12, 24, 10],
+			[30, -11, 15, 8],
+		]);
+		paint(palette.dragon, [
+			[4, -8, 7, 2],
+			[14, -11, 19, 6],
+			[26, -10, 16, 6],
+			[39, -8, 6, 4],
+		]);
+		paint("#ed935a", [
+			[27, -14, 3, 3],
+			[32, -14, 3, 3],
+			[30, -6, 6, 3],
+		]);
 		paint("#eefcf6", [[37, -9, 3, 3]]);
-		paint(palette.background, [[39, -9, 1, 3], [41, -5, 4, 1]]);
-		paint(palette.dragon, flap ? [[15, -3, 7, 3], [26, -3, 6, 2]] : [[17, -3, 6, 2], [26, -3, 7, 3]]);
+		paint(palette.background, [
+			[39, -9, 1, 3],
+			[41, -5, 4, 1],
+		]);
+		paint(
+			palette.dragon,
+			flap
+				? [
+						[15, -3, 7, 3],
+						[26, -3, 6, 2],
+					]
+				: [
+						[17, -3, 6, 2],
+						[26, -3, 7, 3],
+					],
+		);
 		context.restore();
 		return;
 	}
@@ -88,19 +116,57 @@ function drawDragon(
 		[37, -20, 7, 5],
 	]);
 	if (flap) {
-		paint(palette.dragonDark, [[11, -31, 5, 16], [15, -27, 6, 13], [20, -22, 8, 8]]);
-		paint(palette.dragon, [[12, -31, 3, 12], [15, -27, 4, 8], [19, -23, 5, 6]]);
+		paint(palette.dragonDark, [
+			[11, -31, 5, 16],
+			[15, -27, 6, 13],
+			[20, -22, 8, 8],
+		]);
+		paint(palette.dragon, [
+			[12, -31, 3, 12],
+			[15, -27, 4, 8],
+			[19, -23, 5, 6],
+		]);
 	} else {
-		paint(palette.dragonDark, [[9, -22, 8, 5], [13, -19, 12, 6], [20, -15, 7, 4]]);
-		paint(palette.dragon, [[9, -22, 7, 2], [15, -20, 9, 3], [20, -17, 5, 2]]);
+		paint(palette.dragonDark, [
+			[9, -22, 8, 5],
+			[13, -19, 12, 6],
+			[20, -15, 7, 4],
+		]);
+		paint(palette.dragon, [
+			[9, -22, 7, 2],
+			[15, -20, 9, 3],
+			[20, -17, 5, 2],
+		]);
 	}
-	paint("#ed935a", [[28, -30, 3, 4], [34, -30, 3, 4], [28, -13, 5, 6], [32, -15, 5, 3]]);
+	paint("#ed935a", [
+		[28, -30, 3, 4],
+		[34, -30, 3, 4],
+		[28, -13, 5, 6],
+		[32, -15, 5, 3],
+	]);
 	paint("#eefcf6", [[35, -23, 3, 3]]);
-	paint(palette.background, [[37, -23, 1, 2], [40, -16, 4, 1]]);
+	paint(palette.background, [
+		[37, -23, 1, 2],
+		[40, -16, 4, 1],
+	]);
 	if (airborne) {
-		paint(palette.dragon, [[16, -7, 7, 4], [27, -9, 7, 4]]);
+		paint(palette.dragon, [
+			[16, -7, 7, 4],
+			[27, -9, 7, 4],
+		]);
 	} else {
-		paint(palette.dragon, flap ? [[17, -6, 5, 6], [27, -6, 8, 4]] : [[16, -6, 8, 4], [29, -6, 5, 6]]);
+		paint(
+			palette.dragon,
+			flap
+				? [
+						[17, -6, 5, 6],
+						[27, -6, 8, 4],
+					]
+				: [
+						[16, -6, 8, 4],
+						[29, -6, 5, 6],
+					],
+		);
 	}
 	context.restore();
 }
@@ -219,8 +285,14 @@ export function mountRunner(root: HTMLElement): void {
 	function shouldAnimateCelebration(): boolean {
 		if (reducedMotion?.matches !== false || document.hidden || !windowFocused) return false;
 		const bounds = field!.getBoundingClientRect();
-		return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.left < window.innerWidth &&
-			bounds.bottom > 0 && bounds.top < window.innerHeight;
+		return (
+			bounds.width > 0 &&
+			bounds.height > 0 &&
+			bounds.right > 0 &&
+			bounds.left < window.innerWidth &&
+			bounds.bottom > 0 &&
+			bounds.top < window.innerHeight
+		);
 	}
 
 	function celebrateRecord(runId: string) {
@@ -257,7 +329,10 @@ export function mountRunner(root: HTMLElement): void {
 	const setState = (next: State) => {
 		state = next;
 		root.dataset.state = state;
-		field.setAttribute("aria-label", state === "playing" ? "跳跃" : state === "idle" ? "开始游戏" : "再来一次");
+		field.setAttribute(
+			"aria-label",
+			state === "playing" ? "跳跃" : state === "idle" ? "开始游戏" : "再来一次",
+		);
 		overlay.textContent = state === "over" ? "再来一次" : "开始游戏";
 		if (duckButton) duckButton.disabled = state !== "playing";
 		if (state !== "playing") clearDuck();
@@ -283,7 +358,7 @@ export function mountRunner(root: HTMLElement): void {
 		context!.fillStyle = palette.line;
 		context!.globalAlpha = 0.4;
 		for (const y of [24, 49, 74, 99]) context!.fillRect(0, y, width, 1);
-		const gridOffset = distance * 0.35 % 25;
+		const gridOffset = (distance * 0.35) % 25;
 		for (let x = -gridOffset; x <= width; x += 25) {
 			context!.fillRect(Math.round(x), 24, 1, 76);
 		}
@@ -317,7 +392,10 @@ export function mountRunner(root: HTMLElement): void {
 			context!.fillRect(0, 0, width, HEIGHT);
 			context!.globalAlpha = 1;
 			drawRunnerFireworks(context!, fireworksTime, width, GROUND, [
-				palette.energy, palette.dragon, palette.drone, palette.crate,
+				palette.energy,
+				palette.dragon,
+				palette.drone,
+				palette.crate,
 			]);
 		}
 	}
@@ -325,7 +403,7 @@ export function mountRunner(root: HTMLElement): void {
 	function resize() {
 		const bounds = canvas!.getBoundingClientRect();
 		if (bounds.width <= 0 || bounds.height <= 0) return;
-		width = bounds.width * HEIGHT / bounds.height;
+		width = (bounds.width * HEIGHT) / bounds.height;
 		const ratio = Math.min(window.devicePixelRatio || 1, 3);
 		const physicalWidth = Math.max(1, Math.round(bounds.width * ratio));
 		const physicalHeight = Math.max(1, Math.round(bounds.height * ratio));
@@ -365,7 +443,7 @@ export function mountRunner(root: HTMLElement): void {
 		if (duckHeld) velocity = lift > 0 ? Math.min(velocity, -370) : 0;
 		if (lift > 0 || velocity > 0) {
 			const gravity = duckHeld ? GRAVITY * 1.7 : GRAVITY;
-			lift = Math.max(0, lift + (velocity - gravity * seconds / 2) * seconds);
+			lift = Math.max(0, lift + (velocity - (gravity * seconds) / 2) * seconds);
 			velocity = lift > 0 ? velocity - gravity * seconds : 0;
 		}
 		populate();
@@ -380,7 +458,13 @@ export function mountRunner(root: HTMLElement): void {
 		const bottom = feet - 3;
 		for (const item of energy) {
 			const itemX = item.x - distance;
-			if (!item.collected && left < itemX + 6 && right > itemX - 6 && top < item.y + 7 && bottom > item.y - 7) {
+			if (
+				!item.collected &&
+				left < itemX + 6 &&
+				right > itemX - 6 &&
+				top < item.y + 7 &&
+				bottom > item.y - 7
+			) {
 				item.collected = true;
 				collected++;
 			}
@@ -393,8 +477,10 @@ export function mountRunner(root: HTMLElement): void {
 			const obstacleTop = obstacle.kind === "air" ? AIR_TOP : GROUND - obstacle.height;
 			const edgePadding = obstacle.kind === "air" ? 8 : 2;
 			if (
-				left < obstacleX + obstacle.width - edgePadding && right > obstacleX + edgePadding &&
-				top < obstacleTop + obstacle.height - 1 && bottom > obstacleTop + 2
+				left < obstacleX + obstacle.width - edgePadding &&
+				right > obstacleX + edgePadding &&
+				top < obstacleTop + obstacle.height - 1 &&
+				bottom > obstacleTop + 2
 			) {
 				setState("over");
 				const hint = obstacle.kind === "air" ? "飞行障碍需要按住蹲下通过。" : "地面障碍需要跳过。";
@@ -423,7 +509,12 @@ export function mountRunner(root: HTMLElement): void {
 	}
 
 	function schedule() {
-		if (frame === undefined && (state === "playing" || isCelebrating()) && !document.hidden && windowFocused) {
+		if (
+			frame === undefined &&
+			(state === "playing" || isCelebrating()) &&
+			!document.hidden &&
+			windowFocused
+		) {
 			frame = requestAnimationFrame(tick);
 		}
 	}
@@ -453,9 +544,13 @@ export function mountRunner(root: HTMLElement): void {
 	}
 
 	function onKeyDown(event: KeyboardEvent) {
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+			return;
 		const key = event.key.toLowerCase();
-		const holdsDuck = key === "arrowdown" || key === "s" || (event.target === duckButton && (key === " " || key === "enter"));
+		const holdsDuck =
+			key === "arrowdown" ||
+			key === "s" ||
+			(event.target === duckButton && (key === " " || key === "enter"));
 		if (holdsDuck ? state !== "playing" : key !== " " && key !== "arrowup") return;
 		if (event.target !== field && event.target !== duckButton) {
 			if (event.target !== document.body && event.target !== document.documentElement) return;
@@ -479,6 +574,7 @@ export function mountRunner(root: HTMLElement): void {
 	}
 
 	function pause() {
+		if (state === "playing") scores.checkpoint(score);
 		lastTime = undefined;
 		if (frame !== undefined) cancelAnimationFrame(frame);
 		frame = undefined;
@@ -520,6 +616,12 @@ export function mountRunner(root: HTMLElement): void {
 	window.addEventListener("blur", () => {
 		windowFocused = false;
 		pause();
+	});
+	window.addEventListener("pagehide", pause);
+	window.addEventListener("pageshow", (event) => {
+		if (!event.persisted) return;
+		windowFocused = document.hasFocus();
+		schedule();
 	});
 	window.addEventListener("focus", () => {
 		windowFocused = true;

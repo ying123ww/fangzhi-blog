@@ -16,9 +16,8 @@ export function satteriMathPlugin(): HastPluginDefinition {
 				if (!displayMode && !classes.includes("math-inline")) return;
 
 				const parent = ctx.parent(node);
-				const target = displayMode && parent?.type === "element" && parent.tagName === "pre"
-					? parent
-					: node;
+				const target =
+					displayMode && parent?.type === "element" && parent.tagName === "pre" ? parent : node;
 				const value = katex.renderToString(ctx.textContent(node), {
 					displayMode,
 					throwOnError: false,

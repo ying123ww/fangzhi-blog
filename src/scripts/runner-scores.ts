@@ -4,6 +4,7 @@ import { isRunnerRecord, isRunnerScore, type RunnerRecord } from "@/utils/runner
 const LOCAL_SCORES_URL = "http://127.0.0.1:8787/scores";
 const POLL_MS = 5 * 60_000;
 const MIN_READ_INTERVAL_MS = 60_000;
+const CROSS_TAB_READ_INTERVAL_MS = 5_000;
 const RETRY_MS = 30_000;
 const EARLY_TICKET_WINDOW_MS = 2_000;
 const FAST_FAILURE_MS = 750;
@@ -15,17 +16,32 @@ type Run = { runId: string; score: number; ticket?: string };
 type TicketResult = { ticket: string } | { reason: string };
 type OpenRun = {
 	runId: string | undefined;
+	localId: string;
 	ticket: Promise<TicketResult>;
 	result: TicketResult | undefined;
 };
 type Settlement = {
 	runId: string | undefined;
+	localId: string;
 	score: number;
 	localSaved: boolean;
 	localReason?: string;
 	state: "checking" | "queued" | "local" | "confirmed";
 };
-type ScoresResult = { best: number | null; isRecord: boolean };
+type ScoresResult = { best: number | null; isRecord: boolean | undefined };
+
+function createRunId(): string | undefined {
+	try {
+		if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+		const bytes = crypto.getRandomValues(new Uint8Array(16));
+		bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+		bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+		const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+		return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+	} catch {
+		return undefined;
+	}
+}
 
 function getScoresUrl(localPreview: boolean): string | undefined {
 	if (localPreview) return LOCAL_SCORES_URL;
@@ -48,7 +64,9 @@ function readScores(value: unknown): ScoresResult {
 	) {
 		throw new Error("Invalid score response");
 	}
-	return { best: value.best, isRecord: "isRecord" in value && value.isRecord === true };
+	const isRecord =
+		"isRecord" in value && typeof value.isRecord === "boolean" ? value.isRecord : undefined;
+	return { best: value.best, isRecord };
 }
 
 function readStoredRun(runId: string, raw: string | null): Run | undefined {
@@ -89,11 +107,20 @@ function canSync(): boolean {
 	return !document.hidden && navigator.onLine !== false;
 }
 
+function requestedBackoff(error: unknown): RunnerHttpError | undefined {
+	if (
+		error instanceof RunnerHttpError &&
+		(error.status === 429 || (error.status >= 500 && error.status <= 599 && error.hasRetryAfter))
+	)
+		return error;
+	return undefined;
+}
+
 export function mountRunnerScores(
 	root: HTMLElement,
 	bestOutput: HTMLElement,
 	onRecord: (runId: string) => void,
-): { start(): void; submit(score: number): string | undefined } {
+): { start(): void; submit(score: number): string | undefined; checkpoint(score: number): void } {
 	const localPreview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 	const url = getScoresUrl(localPreview);
 	const startUrl = url ? new URL("./runs/start", url).href : undefined;
@@ -117,14 +144,18 @@ export function mountRunnerScores(
 	const pendingPrefix = `fangzhi-runner-pending:${scope}:`;
 	const localPrefix = `fangzhi-runner-local:${scope}:`;
 	const memory = new Map<string, Run>();
+	const memoryOnly = new Set<string>();
 	const runRetryAfter = new Map<string, number>();
 	const acknowledged = new Set<string>();
-	let liveBest: number | null | undefined;
 	let lastRead = Number.NEGATIVE_INFINITY;
 	let lastSnapshotCheck = Number.NEGATIVE_INFINITY;
 	let readNotBefore = 0;
+	let startNotBefore = 0;
+	let startBackoffReason = "";
 	let writeNotBefore = 0;
+	let writeBackoffReason = "";
 	let retryTimer: number | undefined;
+	let scheduledRetryAt = Number.POSITIVE_INFINITY;
 	let reading = false;
 	let sending = false;
 	let readUnavailable = !url || navigator.onLine === false;
@@ -133,6 +164,7 @@ export function mountRunnerScores(
 	let activeRun: OpenRun | undefined;
 	let settlement: Settlement | undefined;
 	let restoredLocal = false;
+	let localRunSequence = 0;
 
 	function pendingRuns(): Map<string, Run> {
 		const pending = new Map(memory);
@@ -149,6 +181,46 @@ export function mountRunnerScores(
 			// Continue with the in-memory queue if browser storage is blocked.
 		}
 		return pending;
+	}
+
+	function localBests(pending: Map<string, Run>) {
+		let completed: number | undefined;
+		let unfinished: number | undefined;
+		try {
+			for (let index = 0; index < localStorage.length; index++) {
+				const key = localStorage.key(index);
+				if (!key?.startsWith(localPrefix)) continue;
+				const id = key.slice(localPrefix.length);
+				if (
+					id === activeRun?.localId ||
+					pending.has(id) ||
+					(settlement?.state === "checking" && id === settlement.localId)
+				)
+					continue;
+				const raw = localStorage.getItem(key);
+				if (raw === null) continue;
+				let value: unknown;
+				try {
+					value = JSON.parse(raw);
+				} catch {
+					continue;
+				}
+				if (isRunnerScore(value)) completed = Math.max(completed ?? 0, value);
+				else if (
+					value &&
+					typeof value === "object" &&
+					"unfinished" in value &&
+					value.unfinished === true &&
+					"score" in value &&
+					isRunnerScore(value.score)
+				) {
+					unfinished = Math.max(unfinished ?? 0, value.score);
+				}
+			}
+		} catch {
+			// Private contexts may block access to stored scores.
+		}
+		return { completed, unfinished };
 	}
 
 	function writeStatus() {
@@ -171,20 +243,30 @@ export function mountRunnerScores(
 		if (pending.size > 0) {
 			let highest = 0;
 			let delayed = false;
+			let pageOnly = false;
 			for (const run of pending.values()) {
 				highest = Math.max(highest, run.score);
 				delayed ||= runRetryAfter.has(run.runId);
+				pageOnly ||= memoryOnly.has(run.runId);
 			}
 			const otherRun = activeRun?.result && "reason" in activeRun.result;
 			const separate = settlement?.state === "local" || otherRun ? "另有 " : "";
 			messages.push(`${separate}${pending.size} 局得分待确认（最高 ${highest}）。`);
 			if (navigator.onLine === false) messages.push("联网后将自动重试。");
-			else if (Date.now() < writeNotBefore)
-				messages.push("计分请求暂时达到频率上限，稍后自动重试。");
+			else if (Date.now() < writeNotBefore) messages.push(writeBackoffReason);
 			else if (delayed) messages.push("提交暂未连通，稍后自动重试。");
+			if (pageOnly) messages.push("部分成绩需要保留此页面才能补传。");
 		}
 		if (restoredLocal && settlement?.state !== "local")
 			messages.push("有未获确认的成绩已归为本机记录。");
+		const { completed, unfinished } = localBests(pending);
+		if (
+			completed !== undefined &&
+			(settlement?.state !== "local" || completed !== settlement.score)
+		) {
+			messages.push(`本机保留的最高成绩 ${completed}。`);
+		}
+		if (unfinished !== undefined) messages.push(`离开前保留的未结算最高得分 ${unfinished}。`);
 		if (readUnavailable) {
 			if (!localPreview && confirmed) {
 				const when = new Date(confirmed.checkedAt).toLocaleString("zh-CN", { hour12: false });
@@ -203,12 +285,17 @@ export function mountRunnerScores(
 		readUnavailable = failed;
 	}
 
-	function showBest(value: number | null) {
-		if (liveBest != null && (value === null || value < liveBest)) return;
-		liveBest = value;
+	function retainsBest(value: number | null): boolean {
+		return confirmed?.best == null || (value !== null && value >= confirmed.best);
+	}
+
+	function showBest(value: number | null): boolean {
+		if (!retainsBest(value)) return false;
 		confirmed = { best: value, checkedAt: new Date().toISOString() };
 		bestOutput.textContent = value === null ? "—" : String(value);
+		bestOutput.dataset.checkedAt = confirmed.checkedAt;
 		bestOutput.removeAttribute("title");
+		return true;
 	}
 
 	async function refreshSnapshot() {
@@ -218,9 +305,10 @@ export function mountRunnerScores(
 			const snapshot = await requestRunnerJson(snapshotUrl, undefined, { sameOrigin: true });
 			if (!readUnavailable || !isRunnerRecord(snapshot)) return;
 			if (confirmed && Date.parse(snapshot.checkedAt) <= Date.parse(confirmed.checkedAt)) return;
-			if (liveBest != null && (snapshot.best === null || snapshot.best < liveBest)) return;
+			if (!retainsBest(snapshot.best)) return;
 			confirmed = snapshot;
 			bestOutput.textContent = snapshot.best === null ? "—" : String(snapshot.best);
+			bestOutput.dataset.checkedAt = snapshot.checkedAt;
 			bestOutput.title = `纪录核实于 ${snapshot.checkedAt}`;
 			writeStatus();
 		} catch {
@@ -228,9 +316,11 @@ export function mountRunnerScores(
 		}
 	}
 
-	function saveLocal(runId: string | undefined, score: number): boolean {
+	function saveLocal(localId: string, score: number, unfinished = false): boolean {
 		try {
-			localStorage.setItem(localPrefix + (runId ?? "latest"), String(score));
+			const key = localPrefix + localId;
+			const value = unfinished ? JSON.stringify({ score, unfinished: true }) : String(score);
+			if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
 			return true;
 		} catch {
 			return false;
@@ -239,6 +329,7 @@ export function mountRunnerScores(
 
 	function clearRun(runId: string) {
 		memory.delete(runId);
+		memoryOnly.delete(runId);
 		runRetryAfter.delete(runId);
 		try {
 			localStorage.removeItem(pendingPrefix + runId);
@@ -268,8 +359,9 @@ export function mountRunnerScores(
 		const request = ++sequence;
 		try {
 			const result = readScores(await requestRunnerJson(url));
-			showBest(result.best);
-			setReadStatus(request, false);
+			const current = showBest(result.best);
+			setReadStatus(request, !current);
+			if (!current) void refreshSnapshot();
 		} catch (error) {
 			if (error instanceof RunnerHttpError && error.status === 429) {
 				readNotBefore = Date.now() + error.retryAfter;
@@ -283,13 +375,18 @@ export function mountRunnerScores(
 	}
 
 	function scheduleRetry() {
-		if (retryTimer !== undefined || !canSync()) return;
+		if (!canSync()) return;
 		const pending = pendingRuns();
 		if (pending.size === 0) return;
 		let readyAt = Number.POSITIVE_INFINITY;
 		for (const run of pending.values()) {
 			readyAt = Math.min(readyAt, Math.max(writeNotBefore, runRetryAfter.get(run.runId) ?? 0));
 		}
+		if (retryTimer !== undefined) {
+			if (scheduledRetryAt <= readyAt) return;
+			window.clearTimeout(retryTimer);
+		}
+		scheduledRetryAt = readyAt;
 		const wait = Math.max(1, readyAt - Date.now());
 		retryTimer = window.setTimeout(
 			() => {
@@ -300,8 +397,15 @@ export function mountRunnerScores(
 		);
 	}
 
-	function deferWrites(delay: number) {
-		writeNotBefore = Math.max(writeNotBefore, Date.now() + delay);
+	function deferWrites(error: RunnerHttpError) {
+		const retryAt = Date.now() + error.retryAfter;
+		if (retryAt > writeNotBefore) {
+			writeNotBefore = retryAt;
+			writeBackoffReason =
+				error.status === 429
+					? "结算请求暂时达到频率上限，稍后自动重试。"
+					: "结算服务暂不可用，稍后自动重试。";
+		}
 		scheduleRetry();
 	}
 
@@ -322,14 +426,14 @@ export function mountRunnerScores(
 				const request = ++sequence;
 				try {
 					const result = readScores(await requestRunnerJson(url, run));
-					if (result.best === null) throw new Error("Missing accepted score");
-					setReadStatus(request, false);
+					if (result.isRecord === undefined || result.best === null || result.best < run.score)
+						throw new Error("Missing accepted score");
+					if (showBest(result.best)) setReadStatus(request, false);
 					clearRun(run.runId);
 					clearLocal(run.runId);
-					showBest(result.best);
 					if (settlement?.runId === run.runId) {
 						settlement.state = "confirmed";
-						if (result.isRecord) onRecord(run.runId);
+						if (result.isRecord && confirmed?.best === run.score) onRecord(run.runId);
 					}
 				} catch (error) {
 					const reason = permanentFailureReason(error);
@@ -339,6 +443,7 @@ export function mountRunnerScores(
 						else {
 							// Preserve the stored entry if the browser cannot make a local copy.
 							memory.delete(run.runId);
+							memoryOnly.delete(run.runId);
 							runRetryAfter.delete(run.runId);
 							acknowledged.add(run.runId);
 						}
@@ -351,8 +456,9 @@ export function mountRunnerScores(
 						}
 						continue;
 					}
-					if (error instanceof RunnerHttpError && error.status === 429) {
-						deferWrites(error.retryAfter);
+					const backoff = requestedBackoff(error);
+					if (backoff) {
+						deferWrites(backoff);
 						break;
 					}
 					runRetryAfter.set(run.runId, Date.now() + RETRY_MS);
@@ -368,8 +474,7 @@ export function mountRunnerScores(
 	async function issueTicket(runId: string, isActive: () => boolean): Promise<TicketResult> {
 		if (!startUrl) return { reason: "此页面未连接计分服务。" };
 		if (navigator.onLine === false) return { reason: "开局时浏览器处于离线状态。" };
-		const rateLimited = { reason: "开局时计分请求暂时达到频率上限。" };
-		if (Date.now() < writeNotBefore) return rateLimited;
+		if (Date.now() < startNotBefore) return { reason: startBackoffReason };
 		const startedAt = performance.now();
 		let retryTimeLeft: number | undefined;
 		for (let attempt = 0; attempt < 2; attempt++) {
@@ -389,9 +494,15 @@ export function mountRunnerScores(
 					return { ticket: value.ticket };
 				break;
 			} catch (error) {
-				if (error instanceof RunnerHttpError && error.status === 429) {
-					deferWrites(error.retryAfter);
-					return rateLimited;
+				const backoff = requestedBackoff(error);
+				if (backoff) {
+					const retryAt = Date.now() + backoff.retryAfter;
+					if (retryAt > startNotBefore) {
+						startNotBefore = retryAt;
+						startBackoffReason =
+							backoff.status === 429 ? "开局请求暂时达到频率上限。" : "开局时计分服务暂不可用。";
+					}
+					return { reason: startBackoffReason };
 				}
 				if (
 					attempt !== 0 ||
@@ -408,7 +519,7 @@ export function mountRunnerScores(
 				);
 				retryTimeLeft = EARLY_TICKET_WINDOW_MS - (performance.now() - startedAt);
 				if (retryTimeLeft <= 0 || !isActive() || !canSync()) break;
-				if (Date.now() < writeNotBefore) return rateLimited;
+				if (Date.now() < startNotBefore) return { reason: startBackoffReason };
 			}
 		}
 		return { reason: "开局时未取得全站计分凭据。" };
@@ -422,23 +533,33 @@ export function mountRunnerScores(
 
 	window.setInterval(syncWhenVisible, POLL_MS);
 	window.addEventListener("focus", syncWhenVisible);
+	window.addEventListener("pageshow", (event) => {
+		if (event.persisted) syncWhenVisible();
+	});
 	window.addEventListener("offline", () => {
 		setReadStatus(++sequence, true);
 		writeStatus();
 	});
 	window.addEventListener("online", () => {
+		runRetryAfter.clear();
 		if (document.hidden) return;
 		void refresh(true);
 		void flush();
 	});
 	document.addEventListener("visibilitychange", syncWhenVisible);
 	window.addEventListener("storage", (event) => {
+		if (event.key?.startsWith(localPrefix)) {
+			writeStatus();
+			return;
+		}
 		if (!event.key?.startsWith(pendingPrefix)) return;
 		const runId = event.key.slice(pendingPrefix.length);
 		// If another tab synced our latest run, fetch its signed receipt before dropping it.
 		if (event.newValue === null && runId !== settlement?.runId) {
 			memory.delete(runId);
+			memoryOnly.delete(runId);
 			runRetryAfter.delete(runId);
+			if (canSync() && Date.now() - lastRead >= CROSS_TAB_READ_INTERVAL_MS) void refresh(true);
 		}
 		writeStatus();
 		if (event.newValue !== null || memory.has(runId)) void flush();
@@ -452,14 +573,11 @@ export function mountRunnerScores(
 		start() {
 			settlement = undefined;
 			restoredLocal = false;
-			let runId: string | undefined;
-			try {
-				runId = crypto.randomUUID();
-			} catch {
-				// A browser without random UUID support keeps this run local.
-			}
+			const runId = createRunId();
 			const run: OpenRun = {
 				runId,
+				localId:
+					runId ?? `local-${Date.now()}-${Math.round(performance.now())}-${++localRunSequence}`,
 				ticket: runId ? issueTicket(runId, () => activeRun === run) : Promise.resolve(NO_RUN_ID),
 				result: runId ? undefined : NO_RUN_ID,
 			};
@@ -470,15 +588,20 @@ export function mountRunnerScores(
 				if (activeRun === run) writeStatus();
 			});
 		},
+		checkpoint(score) {
+			if (activeRun && isRunnerScore(score) && score > 0) saveLocal(activeRun.localId, score, true);
+		},
 		submit(score) {
 			if (!isRunnerScore(score)) return;
 			const run = activeRun;
 			const runId = run?.runId;
+			const localId = run?.localId ?? "latest";
 			activeRun = undefined;
 			const current: Settlement = {
 				runId,
+				localId,
 				score,
-				localSaved: saveLocal(runId, score),
+				localSaved: saveLocal(localId, score),
 				state: runId ? "checking" : "local",
 			};
 			settlement = current;
@@ -500,7 +623,7 @@ export function mountRunnerScores(
 				try {
 					localStorage.setItem(pendingPrefix + runId, JSON.stringify({ score, ticket }));
 				} catch {
-					// The in-memory entry remains available for this tab to retry.
+					memoryOnly.add(runId);
 				}
 				current.state = "queued";
 				writeStatus();
