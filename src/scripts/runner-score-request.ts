@@ -1,0 +1,76 @@
+const REQUEST_TIMEOUT_MS = 8_000;
+const RETRY_MS = 30_000;
+
+export class RunnerHttpError extends Error {
+	readonly status: number;
+	readonly code: string | undefined;
+	readonly retryAfter: number;
+
+	constructor(status: number, code: string | undefined, retryAfter: number) {
+		super("Runner request failed");
+		this.status = status;
+		this.code = code;
+		this.retryAfter = retryAfter;
+	}
+}
+
+function retryDelay(value: string | null): number {
+	if (value) {
+		const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+		if (Number.isFinite(ms)) return Math.max(1000, ms);
+	}
+	return RETRY_MS;
+}
+
+export async function requestRunnerJson(
+	url: string,
+	payload?: object,
+	sameOrigin = false,
+): Promise<unknown> {
+	const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+	let timer: number | undefined;
+	const deadline = new Promise<never>((_resolve, reject) => {
+		timer = window.setTimeout(() => {
+			controller?.abort();
+			reject(new Error("Runner request timed out"));
+		}, REQUEST_TIMEOUT_MS);
+	});
+	const request = async () => {
+		const response = await fetch(url, {
+			cache: "no-store",
+			credentials: "omit",
+			referrerPolicy: "no-referrer",
+			...(sameOrigin ? { mode: "same-origin" as const } : {}),
+			...(controller ? { signal: controller.signal } : {}),
+			...(payload
+				? {
+						method: "POST",
+						redirect: "error" as const,
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(payload),
+					}
+				: {}),
+		});
+
+		const json: unknown = response.headers.get("content-type")?.startsWith("application/json")
+			? await response.json().catch(() => undefined)
+			: undefined;
+		if (!response.ok) {
+			const code =
+				json && typeof json === "object" && "error" in json && typeof json.error === "string"
+					? json.error
+					: undefined;
+			throw new RunnerHttpError(
+				response.status,
+				code,
+				retryDelay(response.headers.get("Retry-After")),
+			);
+		}
+		return json;
+	};
+	try {
+		return await Promise.race([request(), deadline]);
+	} finally {
+		window.clearTimeout(timer);
+	}
+}

@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
@@ -51,6 +52,13 @@ export function createLocalBinding(database) {
 if (import.meta.main) {
 	const dataDir = new URL("./.data/", import.meta.url);
 	mkdirSync(dataDir, { recursive: true });
+	const keyFile = new URL("local-signing-key", dataDir);
+	try {
+		writeFileSync(keyFile, randomBytes(32).toString("base64url"), { flag: "wx", mode: 0o600 });
+	} catch (error) {
+		if (error.code !== "EEXIST") throw error;
+	}
+	const RUNNER_SIGNING_KEY = readFileSync(keyFile, "utf8");
 	const database = new DatabaseSync(fileURLToPath(new URL("scores.sqlite", dataDir)));
 	const DB = createLocalBinding(database);
 	const server = createServer(async (incoming, outgoing) => {
@@ -61,7 +69,7 @@ if (import.meta.main) {
 				init.duplex = "half";
 			}
 			const request = new Request(new URL(incoming.url, "http://127.0.0.1:8787"), init);
-			const response = await worker.fetch(request, { DB });
+			const response = await worker.fetch(request, { DB, RUNNER_SIGNING_KEY });
 			outgoing.writeHead(response.status, Object.fromEntries(response.headers));
 			outgoing.end(Buffer.from(await response.arrayBuffer()));
 		} catch {

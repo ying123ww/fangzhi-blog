@@ -1,13 +1,21 @@
+import { RunnerHttpError, requestRunnerJson } from "@/scripts/runner-score-request";
 import { isRunnerRecord, isRunnerScore, type RunnerRecord } from "@/utils/runnerRecord";
 
 const LOCAL_SCORES_URL = "http://127.0.0.1:8787/scores";
-const POLL_MS = 30_000;
-const SNAPSHOT_POLL_MS = 5 * 60_000;
-const REQUEST_TIMEOUT_MS = 8_000;
+const POLL_MS = 5 * 60_000;
+const MIN_READ_INTERVAL_MS = 60_000;
+const RETRY_MS = 30_000;
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-type Run = { runId: string; score: number };
-type ScoresResult = { best: number | null; isRecord: boolean } | "conflict";
+type Run = { runId: string; score: number; ticket?: string };
+type OpenRun = { runId: string; ticket: Promise<string | undefined> };
+type Settlement = {
+	runId: string | undefined;
+	score: number;
+	localSaved: boolean;
+	state: "checking" | "queued" | "local" | "confirmed";
+};
+type ScoresResult = { best: number | null; isRecord: boolean };
 
 function getScoresUrl(localPreview: boolean): string | undefined {
 	if (localPreview) return LOCAL_SCORES_URL;
@@ -21,44 +29,63 @@ function getScoresUrl(localPreview: boolean): string | undefined {
 	}
 }
 
-async function requestScores(url: string, run?: Run): Promise<ScoresResult> {
-	const controller = new AbortController();
-	const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-	try {
-		const options: RequestInit = {
-			cache: "no-store",
-			credentials: "omit",
-			referrerPolicy: "no-referrer",
-			signal: controller.signal,
-		};
-		if (run) {
-			options.method = "POST";
-			options.headers = { "Content-Type": "application/json" };
-			options.body = JSON.stringify(run);
-		}
-
-		const response = await fetch(url, options);
-		if (run && response.status === 409) return "conflict";
-		if (!response.ok) throw new Error("Score request failed");
-
-		const result: unknown = await response.json();
-		if (!result || typeof result !== "object" || !("best" in result)) {
-			throw new Error("Invalid score response");
-		}
-		if (result.best !== null && !isRunnerScore(result.best)) throw new Error("Invalid best score");
-		return { best: result.best, isRecord: "isRecord" in result && result.isRecord === true };
-	} finally {
-		window.clearTimeout(timeout);
+function readScores(value: unknown): ScoresResult {
+	if (
+		!value ||
+		typeof value !== "object" ||
+		!("best" in value) ||
+		(value.best !== null && !isRunnerScore(value.best))
+	) {
+		throw new Error("Invalid score response");
 	}
+	return { best: value.best, isRecord: "isRecord" in value && value.isRecord === true };
+}
+
+function readStoredRun(runId: string, raw: string | null): Run | undefined {
+	if (!RUN_ID.test(runId) || raw === null) return;
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (isRunnerScore(parsed)) return { runId, score: parsed };
+		if (
+			parsed &&
+			typeof parsed === "object" &&
+			"score" in parsed &&
+			isRunnerScore(parsed.score) &&
+			"ticket" in parsed &&
+			typeof parsed.ticket === "string" &&
+			parsed.ticket
+		) {
+			return { runId, score: parsed.score, ticket: parsed.ticket };
+		}
+	} catch {
+		// Ignore invalid entries without blocking the queue.
+	}
+	return undefined;
+}
+
+function failedPermanently(error: unknown): boolean {
+	if (!(error instanceof RunnerHttpError)) return false;
+	return (
+		(error.status === 403 && error.code === "invalid_ticket") ||
+		(error.status === 409 && error.code === "run_id_conflict") ||
+		(error.status === 410 && error.code === "ticket_expired") ||
+		(error.status === 422 &&
+			(error.code === "unverified_run" || error.code === "score_out_of_range"))
+	);
+}
+
+function canSync(): boolean {
+	return !document.hidden && navigator.onLine !== false;
 }
 
 export function mountRunnerScores(
 	root: HTMLElement,
 	bestOutput: HTMLElement,
 	onRecord: (runId: string) => void,
-): { submit(score: number): string | undefined } {
+): { start(): void; submit(score: number): string | undefined } {
 	const localPreview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 	const url = getScoresUrl(localPreview);
+	const startUrl = url ? new URL("./runs/start", url).href : undefined;
 	const syncOutput = root.querySelector<HTMLElement>("[data-runner-sync]");
 	const snapshotUrl = localPreview ? undefined : bestOutput.dataset.snapshotUrl;
 	const initialText = bestOutput.textContent?.trim() ?? "";
@@ -66,7 +93,8 @@ export function mountRunnerScores(
 		best: initialText === "—" ? null : Number(initialText),
 		checkedAt: bestOutput.dataset.checkedAt,
 	};
-	let confirmed: RunnerRecord | undefined = !localPreview && isRunnerRecord(embedded) ? embedded : undefined;
+	let confirmed: RunnerRecord | undefined =
+		!localPreview && isRunnerRecord(embedded) ? embedded : undefined;
 	if (localPreview) {
 		const label = root.querySelector("[data-runner-best-label]");
 		if (label) label.textContent = "本地最高";
@@ -74,31 +102,37 @@ export function mountRunnerScores(
 		bestOutput.removeAttribute("title");
 	}
 
-	const storagePrefix = `fangzhi-runner-pending:${encodeURIComponent(url ?? "")}:`;
-	const memory = new Map<string, number>();
+	const scope = encodeURIComponent(url ?? (localPreview ? LOCAL_SCORES_URL : "offline"));
+	const pendingPrefix = `fangzhi-runner-pending:${scope}:`;
+	const localPrefix = `fangzhi-runner-local:${scope}:`;
+	const memory = new Map<string, Run>();
+	const runRetryAfter = new Map<string, number>();
 	const acknowledged = new Set<string>();
 	let liveBest: number | null | undefined;
-	let lastSnapshotCheck = -Infinity;
+	let lastRead = Number.NEGATIVE_INFINITY;
+	let lastSnapshotCheck = Number.NEGATIVE_INFINITY;
+	let readNotBefore = 0;
+	let writeNotBefore = 0;
+	let retryTimer: number | undefined;
 	let reading = false;
 	let sending = false;
-	let rejected = false;
 	let networkError = !url;
 	let sequence = 0;
 	let latestStatusSequence = 0;
-	let lastSubmittedId: string | undefined;
+	let activeRun: OpenRun | undefined;
+	let settlement: Settlement | undefined;
+	let restoredLocal = false;
 
-	function pendingRuns(): Map<string, number> {
+	function pendingRuns(): Map<string, Run> {
 		const pending = new Map(memory);
 		try {
 			for (let index = 0; index < localStorage.length; index++) {
 				const key = localStorage.key(index);
-				if (!key?.startsWith(storagePrefix)) continue;
-				const runId = key.slice(storagePrefix.length);
-				if (!RUN_ID.test(runId) || acknowledged.has(runId)) continue;
-				const raw = localStorage.getItem(key);
-				if (raw === null || !/^\d+$/.test(raw)) continue;
-				const score = Number(raw);
-				if (isRunnerScore(score)) pending.set(runId, score);
+				if (!key?.startsWith(pendingPrefix)) continue;
+				const id = key.slice(pendingPrefix.length);
+				if (acknowledged.has(id) || pending.has(id)) continue;
+				const run = readStoredRun(id, localStorage.getItem(key));
+				if (run) pending.set(id, run);
 			}
 		} catch {
 			// Continue with the in-memory queue if browser storage is blocked.
@@ -109,19 +143,24 @@ export function mountRunnerScores(
 	function writeStatus() {
 		if (!syncOutput) return;
 		const count = pendingRuns().size;
-		const queueMessage = count > 0
-			? `${count} 局得分待同步。`
-			: rejected ? "有一局得分未同步。" : "";
-		let connectionMessage = "";
+		const messages: string[] = [];
+		if (settlement?.state === "checking") messages.push("本局正在核实计分资格。");
+		if (settlement?.state === "local") {
+			const where = settlement.localSaved ? "仅记录在本机" : "仅保留在当前页面";
+			messages.push(`本局得分 ${settlement.score} ${where}。`);
+		}
+		if (count > 0) messages.push(`${count} 局得分待确认。`);
+		if (restoredLocal && settlement?.state !== "local")
+			messages.push("有未获确认的成绩已归为本机记录。");
 		if (networkError) {
 			if (!localPreview && confirmed) {
 				const when = new Date(confirmed.checkedAt).toLocaleString("zh-CN", { hour12: false });
-				connectionMessage = `实时成绩暂未连通。上次核实全站纪录的时间为 ${when}。`;
+				messages.push(`实时成绩暂未连通。上次核实全站纪录的时间为 ${when}。`);
 			} else {
-				connectionMessage = localPreview ? "本地计分服务暂未连通。" : "全站纪录暂时无法读取。";
+				messages.push(localPreview ? "本地计分服务暂未连通。" : "全站纪录暂时无法读取。");
 			}
 		}
-		const message = queueMessage + connectionMessage;
+		const message = messages.join("");
 		if (syncOutput.textContent !== message) syncOutput.textContent = message;
 	}
 
@@ -140,12 +179,10 @@ export function mountRunnerScores(
 	}
 
 	async function refreshSnapshot() {
-		if (!snapshotUrl || Date.now() - lastSnapshotCheck < SNAPSHOT_POLL_MS) return;
+		if (!snapshotUrl || Date.now() - lastSnapshotCheck < POLL_MS) return;
 		lastSnapshotCheck = Date.now();
 		try {
-			const response = await fetch(snapshotUrl, { cache: "no-cache", mode: "same-origin" });
-			if (!response.ok) return;
-			const snapshot: unknown = await response.json();
+			const snapshot = await requestRunnerJson(snapshotUrl, undefined, true);
 			if (!networkError || !isRunnerRecord(snapshot)) return;
 			if (confirmed && Date.parse(snapshot.checkedAt) <= Date.parse(confirmed.checkedAt)) return;
 			if (liveBest != null && (snapshot.best === null || snapshot.best < liveBest)) return;
@@ -158,17 +195,37 @@ export function mountRunnerScores(
 		}
 	}
 
+	function saveLocal(runId: string | undefined, score: number): boolean {
+		try {
+			localStorage.setItem(localPrefix + (runId ?? "latest"), String(score));
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	function clearRun(runId: string) {
 		memory.delete(runId);
+		runRetryAfter.delete(runId);
 		try {
-			localStorage.removeItem(storagePrefix + runId);
+			localStorage.removeItem(pendingPrefix + runId);
 		} catch {
 			acknowledged.add(runId);
 		}
 	}
 
-	async function refresh() {
-		if (reading) return;
+	function clearLocal(runId: string) {
+		try {
+			localStorage.removeItem(localPrefix + runId);
+		} catch {
+			// An endpoint receipt still confirms the score when storage is blocked.
+		}
+	}
+
+	async function refresh(force = false) {
+		const now = Date.now();
+		if (reading || now < readNotBefore || (!force && now - lastRead < MIN_READ_INTERVAL_MS)) return;
+		lastRead = now;
 		if (!url) {
 			void refreshSnapshot();
 			return;
@@ -176,10 +233,13 @@ export function mountRunnerScores(
 		reading = true;
 		const request = ++sequence;
 		try {
-			const result = await requestScores(url!);
-			if (result !== "conflict") showBest(result.best);
+			const result = readScores(await requestRunnerJson(url));
+			showBest(result.best);
 			setNetworkStatus(request, false);
-		} catch {
+		} catch (error) {
+			if (error instanceof RunnerHttpError && error.status === 429) {
+				readNotBefore = Date.now() + error.retryAfter;
+			}
 			setNetworkStatus(request, true);
 			void refreshSnapshot();
 		} finally {
@@ -188,33 +248,102 @@ export function mountRunnerScores(
 		}
 	}
 
+	function scheduleRetry() {
+		if (retryTimer !== undefined || !canSync()) return;
+		const pending = pendingRuns();
+		if (pending.size === 0) return;
+		let readyAt = Number.POSITIVE_INFINITY;
+		for (const run of pending.values()) {
+			readyAt = Math.min(readyAt, Math.max(writeNotBefore, runRetryAfter.get(run.runId) ?? 0));
+		}
+		const wait = Math.max(1, readyAt - Date.now());
+		retryTimer = window.setTimeout(
+			() => {
+				retryTimer = undefined;
+				void flush();
+			},
+			Math.min(wait, 2_147_483_647),
+		);
+	}
+
+	function deferWrites(delay: number) {
+		writeNotBefore = Math.max(writeNotBefore, Date.now() + delay);
+		scheduleRetry();
+	}
+
 	async function flush() {
-		if (!url || sending || navigator.onLine === false || document.hidden) return;
+		if (!url || sending || !canSync()) return;
+		if (Date.now() < writeNotBefore) {
+			scheduleRetry();
+			return;
+		}
 		sending = true;
 		try {
-			for (;;) {
-				const next = pendingRuns().entries().next();
-				if (next.done) break;
-				const [runId, score] = next.value;
+			while (canSync() && Date.now() >= writeNotBefore) {
+				const now = Date.now();
+				const run = [...pendingRuns().values()].find(
+					({ runId }) => (runRetryAfter.get(runId) ?? 0) <= now,
+				);
+				if (!run) break;
 				const request = ++sequence;
 				try {
-					const result = await requestScores(url!, { runId, score });
+					const result = readScores(await requestRunnerJson(url, run));
+					if (result.best === null) throw new Error("Missing accepted score");
 					setNetworkStatus(request, false);
-					clearRun(runId);
-					rejected = result === "conflict";
-					if (result !== "conflict") {
-						showBest(result.best);
-						if (result.isRecord && runId === lastSubmittedId) onRecord(runId);
+					clearRun(run.runId);
+					clearLocal(run.runId);
+					showBest(result.best);
+					if (settlement?.runId === run.runId) {
+						settlement.state = "confirmed";
+						if (result.isRecord) onRecord(run.runId);
 					}
-				} catch {
+				} catch (error) {
+					if (failedPermanently(error)) {
+						const saved = saveLocal(run.runId, run.score);
+						clearRun(run.runId);
+						if (settlement?.runId === run.runId) {
+							settlement.state = "local";
+							settlement.localSaved ||= saved;
+						} else {
+							restoredLocal ||= saved;
+						}
+						continue;
+					}
 					setNetworkStatus(request, true);
-					break;
+					if (error instanceof RunnerHttpError && error.status === 429) {
+						deferWrites(error.retryAfter);
+						break;
+					}
+					runRetryAfter.set(run.runId, Date.now() + RETRY_MS);
 				}
 			}
 		} finally {
 			sending = false;
 			writeStatus();
+			scheduleRetry();
 		}
+	}
+
+	async function issueTicket(runId: string): Promise<string | undefined> {
+		if (!startUrl || navigator.onLine === false || Date.now() < writeNotBefore) return;
+		try {
+			const value = await requestRunnerJson(startUrl, { runId });
+			if (
+				value &&
+				typeof value === "object" &&
+				"ticket" in value &&
+				typeof value.ticket === "string" &&
+				value.ticket &&
+				"expiresAt" in value &&
+				typeof value.expiresAt === "string" &&
+				Number.isFinite(Date.parse(value.expiresAt))
+			)
+				return value.ticket;
+		} catch (error) {
+			if (error instanceof RunnerHttpError && error.status === 429) deferWrites(error.retryAfter);
+			// The run continues with a local score when no ticket was issued.
+		}
+		return undefined;
 	}
 
 	function syncWhenVisible() {
@@ -225,13 +354,20 @@ export function mountRunnerScores(
 
 	window.setInterval(syncWhenVisible, POLL_MS);
 	window.addEventListener("focus", syncWhenVisible);
-	window.addEventListener("online", syncWhenVisible);
+	window.addEventListener("online", () => {
+		if (document.hidden) return;
+		void refresh(true);
+		void flush();
+	});
 	document.addEventListener("visibilitychange", syncWhenVisible);
 	window.addEventListener("storage", (event) => {
-		if (!event.key?.startsWith(storagePrefix)) return;
-		const runId = event.key.slice(storagePrefix.length);
-		// If another tab synced our latest run, fetch its receipt before dropping it.
-		if (event.newValue === null && runId !== lastSubmittedId) memory.delete(runId);
+		if (!event.key?.startsWith(pendingPrefix)) return;
+		const runId = event.key.slice(pendingPrefix.length);
+		// If another tab synced our latest run, fetch its signed receipt before dropping it.
+		if (event.newValue === null && runId !== settlement?.runId) {
+			memory.delete(runId);
+			runRetryAfter.delete(runId);
+		}
 		writeStatus();
 		if (event.newValue !== null || memory.has(runId)) void flush();
 	});
@@ -241,31 +377,48 @@ export function mountRunnerScores(
 	void flush();
 
 	return {
-		submit(score) {
-			if (!isRunnerScore(score)) return;
-			if (!url) {
-				rejected = true;
-				writeStatus();
-				return;
-			}
-			let runId: string;
+		start() {
+			activeRun = undefined;
+			settlement = undefined;
+			restoredLocal = false;
 			try {
-				runId = crypto.randomUUID();
+				const runId = crypto.randomUUID();
+				activeRun = { runId, ticket: issueTicket(runId) };
 			} catch {
-				rejected = true;
-				writeStatus();
-				return;
-			}
-			lastSubmittedId = runId;
-			memory.set(runId, score);
-			try {
-				localStorage.setItem(storagePrefix + runId, String(score));
-			} catch {
-				// The in-memory entry remains available for this tab to retry.
+				// A browser without random UUID support keeps this run local.
 			}
 			writeStatus();
-			queueMicrotask(() => void flush());
-			return runId;
+		},
+		submit(score) {
+			if (!isRunnerScore(score)) return;
+			const run = activeRun;
+			activeRun = undefined;
+			const current: Settlement = {
+				runId: run?.runId,
+				score,
+				localSaved: saveLocal(run?.runId, score),
+				state: run ? "checking" : "local",
+			};
+			settlement = current;
+			writeStatus();
+			void run?.ticket.then((ticket) => {
+				if (!ticket) {
+					current.state = "local";
+					writeStatus();
+					return;
+				}
+				const pending: Run = { runId: run.runId, score, ticket };
+				memory.set(run.runId, pending);
+				try {
+					localStorage.setItem(pendingPrefix + run.runId, JSON.stringify({ score, ticket }));
+				} catch {
+					// The in-memory entry remains available for this tab to retry.
+				}
+				current.state = "queued";
+				writeStatus();
+				void flush();
+			});
+			return run?.runId;
 		},
 	};
 }

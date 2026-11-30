@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -8,14 +8,21 @@ import worker from "./index.js";
 
 function scoreClient(database) {
 	const DB = createLocalBinding(database);
+	const env = { DB, RUNNER_SIGNING_KEY: randomBytes(32).toString("base64url") };
 	const origin = "https://ying123ww.github.io";
-	const api = (init) => worker.fetch(new Request("https://scores.example/scores", init), { DB });
-	const submit = (runId, score) => api({
-		method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
-		body: JSON.stringify({ runId, score }),
-	});
+	const api = (init, path = "/scores") => worker.fetch(new Request("https://scores.example" + path, init), env);
+	const post = (path, body) => api({
+		method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+	}, path);
+	const start = (runId) => post("/runs/start", { runId });
+	const settle = (runId, score, ticket) => post("/scores", { runId, score, ticket });
+	const submit = async (runId, score) => {
+		const started = await start(runId);
+		if (!started.ok) return started;
+		return settle(runId, score, (await started.json()).ticket);
+	};
 	const read = () => api({ headers: { Origin: origin } });
-	return { origin, api, submit, read };
+	return { origin, api, start, settle, submit, read };
 }
 
 test("anonymous completed runs share a high score and retry idempotently", async (t) => {
@@ -58,13 +65,90 @@ test("existing scores survive migration without becoming newly awarded records",
 	database.exec("PRAGMA user_version = 1");
 	const legacyRun = randomUUID();
 	database.prepare("INSERT INTO runner_scores (run_id, score) VALUES (?, ?)").run(legacyRun, 38);
-	const { submit, read } = scoreClient(database);
+	const { submit, settle, read } = scoreClient(database);
 	assert.deepEqual(await (await read()).json(), { best: 38 });
-	assert.deepEqual(await (await submit(legacyRun, 38)).json(), { best: 38, isRecord: false });
+	assert.deepEqual(await (await settle(legacyRun, 38)).json(), { best: 38, isRecord: false });
 	assert.deepEqual(await (await submit(randomUUID(), 38)).json(), { best: 38, isRecord: true });
 	assert.deepEqual(await (await submit(randomUUID(), 40)).json(), { best: 40, isRecord: true });
-	assert.deepEqual(await (await scoreClient(database).submit(legacyRun, 38)).json(), {
+	assert.deepEqual(await (await scoreClient(database).settle(legacyRun, 38)).json(), {
 		best: 40, isRecord: false,
 	});
 	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores").get().n, 3);
+});
+
+test("a signed anonymous start binds a run to its server clock; stored receipts survive expiry", async t => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-04-01T12:00:00Z") });
+	const database = new DatabaseSync(":memory:");
+	t.after(() => database.close());
+	const { api, start, settle, read } = scoreClient(database);
+	const first = randomUUID();
+	const second = randomUUID();
+	const { ticket, expiresAt } = await (await start(first)).json();
+	const secondTicket = (await (await start(second)).json()).ticket;
+	assert.equal(expiresAt, "2026-04-08T12:00:00.000Z");
+	assert.deepEqual(await (await read()).json(), { best: null });
+	assert.equal((await settle(first, 10)).status, 422);
+	assert.equal((await settle(first, 10, secondTicket)).status, 403);
+	assert.equal((await settle(first, 400, ticket)).status, 422);
+	assert.equal((await api({}, "/runs/start")).status, 405);
+	t.mock.timers.tick(20_000);
+	assert.deepEqual(await (await settle(first, 400, ticket)).json(), { best: 400, isRecord: true });
+	t.mock.timers.tick(7 * 24 * 60 * 60 * 1000);
+	assert.equal((await settle(second, 100, secondTicket)).status, 410);
+	assert.deepEqual(await (await settle(first, 400, ticket)).json(), { best: 400, isRecord: true });
+	assert.equal((await settle(first, 401)).status, 409);
+	assert.equal(database.prepare("SELECT COUNT(*) AS n FROM runner_scores").get().n, 1);
+});
+
+test("anonymous starts share a minute allowance and a limited finish can retry", async t => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-05-01T12:00:25Z") });
+	const database = new DatabaseSync(":memory:");
+	t.after(() => database.close());
+	const { start, settle, read } = scoreClient(database);
+	const runId = randomUUID();
+	const { ticket } = await (await start(runId)).json();
+	for (let slot = 1; slot < 120; slot++) {
+		assert.equal((await start(randomUUID())).status, 200);
+	}
+	const limited = await settle(runId, 20, ticket);
+	assert.equal(limited.status, 429);
+	assert.equal(limited.headers.get("Retry-After"), "35");
+	assert.equal(limited.headers.get("Access-Control-Expose-Headers"), "Retry-After");
+	assert.deepEqual(await (await read()).json(), { best: null });
+	t.mock.timers.tick(35_000);
+	assert.deepEqual(await (await settle(runId, 20, ticket)).json(), { best: 20, isRecord: true });
+});
+
+test("score reads coalesce per binding, expire, and do not cache failures or CORS headers", async t => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-06-01T12:00:00Z") });
+	let queries = 0;
+	let available = true;
+	const result = Promise.withResolvers();
+	const DB = {
+		prepare: () => ({ first: async () => {
+			queries++;
+			if (!available) throw new Error("Unavailable");
+			return result.promise;
+		} }),
+	};
+	const read = (database, origin = "https://ying123ww.github.io") => worker.fetch(
+		new Request("https://scores.example/scores", { headers: { Origin: origin } }), { DB: database },
+	);
+	const first = read(DB);
+	const second = read(DB, "http://localhost:4321");
+	result.resolve({ best: 10 });
+	const responses = await Promise.all([first, second]);
+	assert.equal(queries, 1);
+	assert.equal(responses[1].headers.get("Access-Control-Allow-Origin"), "http://localhost:4321");
+	assert.equal(responses[0].headers.get("X-Content-Type-Options"), "nosniff");
+	assert.deepEqual(await (await read(DB)).json(), { best: 10 });
+	assert.equal(queries, 1);
+	const otherDb = { prepare: () => ({ first: () => ({ best: null }) }) };
+	assert.deepEqual(await (await read(otherDb)).json(), { best: null });
+	t.mock.timers.tick(8000);
+	available = false;
+	assert.equal((await read(DB)).status, 503);
+	available = true;
+	assert.deepEqual(await (await read(DB)).json(), { best: 10 });
+	assert.equal(queries, 3);
 });

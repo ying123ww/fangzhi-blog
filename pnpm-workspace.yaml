@@ -1,5 +1,13 @@
 overrides:
-  sharp: ^0.35.4
+  sharp: ^0.35.6
+  "fflate@0.7.3": 0.7.5
+  "fast-uri@3.1.7": 3.1.9
+  "fast-xml-parser@5.11.1": 5.12.1
+  "postcss-selector-parser@6.0.10": 6.1.5
+  "postcss-selector-parser@6.1.4": 6.1.5
+  "source-map-js@1.2.1": 1.2.2
+  "undici@8.10.2": 8.12.2
+  "zod@4.6.5": 4.6.7
 allowBuilds:
   "@biomejs/biome": true
   "@tailwindcss/oxide": true
