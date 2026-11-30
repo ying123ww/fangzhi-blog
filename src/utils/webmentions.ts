@@ -126,7 +126,29 @@ async function getAndCacheWebmentions() {
 let webMentionsPromise: Promise<WebmentionsCache> | null = null;
 
 export async function getWebmentionsForUrl(url: string) {
+	if (!WEBMENTION_API_KEY) return [];
 	if (!webMentionsPromise) webMentionsPromise = getAndCacheWebmentions();
 	const webMentions = await webMentionsPromise;
-	return webMentions.children.filter((entry) => entry["wm-target"] === url);
+	return webMentions.children
+		.filter((entry) => entry["wm-target"] === url && !entry["wm-private"] && publicWebUrl(entry.url))
+		.map((entry) => ({
+			...entry,
+			author: entry.author && {
+				...entry.author,
+				url: publicWebUrl(entry.author.url),
+				// Only this host is configured for build-time remote image processing.
+				photo: publicWebUrl(entry.author.photo, "https://webmention.io"),
+			},
+		}));
+}
+
+function publicWebUrl(value: string, allowedOrigin?: string): string {
+	if (!value) return "";
+	try {
+		const link = new URL(value);
+		if (!["https:", "http:"].includes(link.protocol) || link.username || link.password) return "";
+		return !allowedOrigin || link.origin === allowedOrigin ? link.href : "";
+	} catch {
+		return "";
+	}
 }

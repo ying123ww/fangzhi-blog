@@ -446,6 +446,7 @@ export function mountRunner(root: HTMLElement): void {
 		updateSpeed();
 		populate();
 		setState("playing");
+		scores.start();
 		status!.textContent = "游戏开始。空格或向上键跳跃，按住向下键或 S 蹲下。";
 		draw();
 		schedule();

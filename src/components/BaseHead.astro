@@ -16,6 +16,9 @@ const socialImageURL = ogImage ? new URL(sitePath(ogImage), canonicalURL).href :
 ---
 
 <meta charset="utf-8" />
+<meta name="referrer" content="strict-origin-when-cross-origin" />
+<meta http-equiv="Content-Security-Policy"
+	content="base-uri 'none'; object-src 'none'; form-action 'self'; script-src-attr 'none'" />
 <meta content="width=device-width, initial-scale=1.0" name="viewport" />
 <meta content={themeBackground.light} name="theme-color" />
 <ThemeProvider />

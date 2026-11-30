@@ -17,6 +17,9 @@ export function satteriGithubCardPlugin(): MdastPluginDefinition {
 				? repoName.replace("https://github.com/", "")
 				: repoName; // Remove leading URL
 
+			// Only GitHub account and repository identifiers can be embedded in the card.
+			if (!/^[a-z\d][a-z\d_-]{0,99}(?:\/[a-z\d_.-]{1,100})?$/i.test(repoName) ||
+				repoName.endsWith("/.") || repoName.endsWith("/..")) return;
 			const repoParts = repoName.split("/");
 			const simpleUUID = `GC-${crypto.randomUUID()}`;
 			const realUrl = `https://github.com/${repoName}`;
