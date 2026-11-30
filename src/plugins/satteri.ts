@@ -1,7 +1,33 @@
+import katex from "katex";
 import type { Image, Nodes, Parents } from "mdast";
 import { toString as mdastToString } from "mdast-util-to-string";
 import getReadingTime from "reading-time";
 import type { HastPluginDefinition, MdastPluginDefinition } from "satteri";
+
+export function satteriMathPlugin(): HastPluginDefinition {
+	return {
+		name: "fangzhi-math",
+		element: {
+			filter: ["code"],
+			visit(node, ctx) {
+				const classes = node.properties.className;
+				if (!Array.isArray(classes)) return;
+				const displayMode = classes.includes("math-display");
+				if (!displayMode && !classes.includes("math-inline")) return;
+
+				const parent = ctx.parent(node);
+				const target = displayMode && parent?.type === "element" && parent.tagName === "pre"
+					? parent
+					: node;
+				const value = katex.renderToString(ctx.textContent(node), {
+					displayMode,
+					throwOnError: false,
+				});
+				ctx.replaceNode(target, { type: "raw", value });
+			},
+		},
+	};
+}
 
 export function satteriAutolinkHeadingsPlugin(): HastPluginDefinition {
 	return {

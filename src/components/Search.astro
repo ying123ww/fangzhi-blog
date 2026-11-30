@@ -1,4 +1,5 @@
 ---
+import { sitePath } from "@/utils/sitePath";
 import "@/styles/blocks/search.css";
 ---
 
@@ -12,8 +13,6 @@ import "@/styles/blocks/search.css";
 	})();
 </script>
 
-<pagefind-config
-	baseUrl={`${import.meta.env.BASE_URL}`}
-	bundle-path={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/pagefind/`}></pagefind-config>
+<pagefind-config base-url={sitePath("/")} bundle-path={sitePath("/pagefind/")}></pagefind-config>
 <pagefind-modal-trigger id="search" class="ms-auto" hide-shortcut compact></pagefind-modal-trigger>
 <pagefind-modal></pagefind-modal>

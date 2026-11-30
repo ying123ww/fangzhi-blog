@@ -3,6 +3,8 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "@fontsource-variable/noto-serif-sc";
+@import "katex/dist/katex.min.css";
 
 /* tailwind to ignore satori generated og-image */
 @source not "../pages/og-image";
@@ -51,6 +53,7 @@
 
 /* you could refactor below to use light-dark(), depending on your target audience */
 @theme {
+	--font-serif: "Noto Serif SC Variable", "Noto Serif SC", "Songti SC", SimSun, Georgia, serif;
 	--color-global-bg: oklch(98.48% 0 0);
 	--color-global-text: oklch(26.99% 0.0096 235.05);
 	--color-muted: oklch(44.6% 0.03 256.802);
@@ -98,6 +101,18 @@
 		scroll-margin-block: 5ex;
 	}
 
+	:focus-visible {
+		outline: 2px solid var(--color-link);
+		outline-offset: 4px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		html {
+			--color-mode-transition-duration: 0ms;
+			scroll-behavior: auto;
+		}
+	}
+
 	@view-transition {
 		navigation: auto;
 	}
@@ -125,6 +140,10 @@
 
 	.title {
 		@apply text-accent-2 text-2xl font-semibold;
+	}
+
+	.katex-display {
+		overflow-x: auto;
 	}
 }
 

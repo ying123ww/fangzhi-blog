@@ -2,52 +2,53 @@ import type { AstroExpressiveCodeOptions } from "astro-expressive-code";
 import type { SiteConfig } from "@/types";
 
 export const siteConfig: SiteConfig = {
-	// ! Please remember to replace the following site property with your own domain, used in astro.config.ts
-	url: "https://astro-cactus.chriswilliams.dev/",
+	url: process.env.SITE_URL || "http://127.0.0.1:4321/",
 	/*
 		- Used to construct the meta title property found in src/components/BaseHead.astro L:11
 		- The webmanifest name found in astro.config.ts L:42
 		- The link value found in src/components/layout/Header.astro L:35
 		- In the footer found in src/components/layout/Footer.astro L:12
 	*/
-	title: "Astro Cactus",
+	title: "方知",
 	// Used as both a meta property (src/components/BaseHead.astro L:31 + L:49) & the generated satori png (src/pages/og-image/[slug].png.ts)
-	author: "Chris Williams",
+	author: "方知",
 	// Used as the default description meta property and webmanifest description
-	description: "An opinionated starter theme for Astro",
+	description: "方知的技术博客，关注芯片与大模型预训练。",
 	// HTML lang property, found in src/layouts/Base.astro L:18 & astro.config.ts L:48
-	lang: "en-GB",
+	lang: "zh-CN",
 	// Meta property, found in src/components/BaseHead.astro L:42
-  ogLocale: "en_GB",
-  // Determines whether to show the logo in the templates header
+	ogLocale: "zh_CN",
 	showLogo: true,
 	// Date.prototype.toLocaleDateString() parameters, found in src/utils/date.ts.
 	date: {
 		options: {
 			day: "numeric",
-			month: "short",
+			month: "long",
+			timeZone: "Asia/Shanghai",
 			year: "numeric",
 		},
 	},
 };
 
+export const contactEmail = "";
+
 // Used to generate links in both the Header & Footer.
 export const menuLinks: { path: string; title: string }[] = [
 	{
 		path: "/",
-		title: "Home",
-	},
-	{
-		path: "/about/",
-		title: "About",
+		title: "首页",
 	},
 	{
 		path: "/posts/",
-		title: "Blog",
+		title: "长文",
 	},
 	{
 		path: "/notes/",
-		title: "Notes",
+		title: "手记",
+	},
+	{
+		path: "/about/",
+		title: "关于",
 	},
 ];
 

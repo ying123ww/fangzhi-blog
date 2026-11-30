@@ -14,6 +14,7 @@ import {
 	satteriAutolinkHeadingsPlugin,
 	satteriExternalLinksPlugin,
 	satteriFootnoteLabelPlugin,
+	satteriMathPlugin,
 	satteriReadingTimePlugin,
 	satteriUnwrapImagesPlugin,
 } from "./src/plugins/satteri";
@@ -22,6 +23,7 @@ import { expressiveCodeOptions, siteConfig } from "./src/site.config";
 // https://astro.build/config
 export default defineConfig({
 	site: siteConfig.url,
+	base: process.env.SITE_BASE_PATH || "/",
 	image: {
 		domains: ["webmention.io"],
 	},
@@ -54,7 +56,7 @@ export default defineConfig({
 					type: "image/png",
 				},
 			],
-			start_url: "/",
+			start_url: "./",
 			background_color: "#1d1f21",
 			theme_color: "#2bbc8a",
 			display: "standalone",
@@ -67,7 +69,7 @@ export default defineConfig({
 	],
 	markdown: {
 		processor: satteri({
-			features: { directive: true },
+			features: { directive: true, math: true },
 			mdastPlugins: [
 				satteriUnwrapImagesPlugin(),
 				satteriReadingTimePlugin(),
@@ -75,6 +77,7 @@ export default defineConfig({
 				satteriAdmonitionsPlugin(),
 			],
 			hastPlugins: [
+				satteriMathPlugin(),
 				satteriHeadingIdsPlugin(),
 				satteriAutolinkHeadingsPlugin(),
 				satteriFootnoteLabelPlugin(),

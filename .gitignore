@@ -23,3 +23,10 @@ pnpm-debug.log*
 *.pem
 .cache
 .astro
+
+# Local layout samples
+/content/posts/demo-reading-chip-specs.md
+/content/posts/demo-pretraining-timeline.md
+/content/posts/demo-training-throughput.md
+/content/posts/demo-experiment-record.md
+/content/notes/demo-reading-note.md

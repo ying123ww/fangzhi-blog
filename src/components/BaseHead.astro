@@ -2,16 +2,16 @@
 import { WEBMENTION_PINGBACK, WEBMENTION_URL } from "astro:env/client";
 import { siteConfig } from "@/site.config";
 import type { SiteMeta } from "@/types";
+import { sitePath } from "@/utils/sitePath";
 import "@/styles/global.css";
 
 type Props = SiteMeta;
 
 const { articleDate, description, ogImage, title } = Astro.props;
 
-const titleSeparator = "•";
-const siteTitle = `${title} ${titleSeparator} ${siteConfig.title}`;
-const canonicalURL = new URL(Astro.url.pathname, Astro.site);
-const socialImageURL = new URL(ogImage ? ogImage : "/social-card.png", Astro.url).href;
+const siteTitle = title === siteConfig.title ? title : `${title} · ${siteConfig.title}`;
+const canonicalURL = new URL(Astro.url.pathname, Astro.site ?? Astro.url);
+const socialImageURL = ogImage ? new URL(sitePath(ogImage), canonicalURL).href : undefined;
 ---
 
 <meta charset="utf-8" />
@@ -19,15 +19,15 @@ const socialImageURL = new URL(ogImage ? ogImage : "/social-card.png", Astro.url
 <title>{siteTitle}</title>
 
 {/* Icons */}
-<link href="/icon.svg" rel="icon" type="image/svg+xml" />
+<link href={sitePath("/icon.svg")} rel="icon" type="image/svg+xml" />
 {
 	import.meta.env.PROD && (
 		<>
 			{/* Favicon & Apple Icon, Generated at build */}
-			<link rel="icon" href="/favicon-32x32.png" type="image/png" />
-			<link href="/icons/apple-touch-icon.png" rel="apple-touch-icon" />
+			<link rel="icon" href={sitePath("/favicon-32x32.png")} type="image/png" />
+			<link href={sitePath("/icons/apple-touch-icon.png")} rel="apple-touch-icon" />
 			{/* Manifest */}
-			<link href="/manifest.webmanifest" rel="manifest" />
+			<link href={sitePath("/manifest.webmanifest")} rel="manifest" />
 		</>
 	)
 }
@@ -47,9 +47,7 @@ const socialImageURL = new URL(ogImage ? ogImage : "/social-card.png", Astro.url
 <meta content={canonicalURL} property="og:url" />
 <meta content={siteConfig.title} property="og:site_name" />
 <meta content={siteConfig.ogLocale} property="og:locale" />
-<meta content={socialImageURL} property="og:image" />
-<meta content="1200" property="og:image:width" />
-<meta content="630" property="og:image:height" />
+{socialImageURL && <meta content={socialImageURL} property="og:image" />}
 {
 	articleDate && (
 		<>
@@ -60,18 +58,18 @@ const socialImageURL = new URL(ogImage ? ogImage : "/social-card.png", Astro.url
 }
 
 {/* Twitter */}
-<meta content="summary_large_image" property="twitter:card" />
-<meta content={canonicalURL} property="twitter:url" />
-<meta content={title} property="twitter:title" />
-<meta content={description} property="twitter:description" />
-<meta content={socialImageURL} property="twitter:image" />
+<meta content={socialImageURL ? "summary_large_image" : "summary"} name="twitter:card" />
+<meta content={canonicalURL} name="twitter:url" />
+<meta content={title} name="twitter:title" />
+<meta content={description} name="twitter:description" />
+{socialImageURL && <meta content={socialImageURL} name="twitter:image" />}
 
 {/* Sitemap */}
-<link href="/sitemap-index.xml" rel="sitemap" />
+<link href={sitePath("/sitemap-index.xml")} rel="sitemap" />
 
 {/* RSS auto-discovery */}
-<link href="/rss.xml" title="Blog" rel="alternate" type="application/rss+xml" />
-<link href="/notes/rss.xml" title="Notes" rel="alternate" type="application/rss+xml" />
+<link href={sitePath("/rss.xml")} title={`${siteConfig.title} · 长文`} rel="alternate" type="application/rss+xml" />
+<link href={sitePath("/notes/rss.xml")} title={`${siteConfig.title} · 手记`} rel="alternate" type="application/rss+xml" />
 
 {/* Webmentions */}
 {

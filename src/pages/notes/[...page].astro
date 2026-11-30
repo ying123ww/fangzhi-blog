@@ -6,6 +6,7 @@ import Note from "@/components/note/Note.astro";
 import Pagination from "@/components/Paginator.astro";
 import PageLayout from "@/layouts/Base.astro";
 import { collectionDateSort } from "@/utils/date";
+import { sitePath } from "@/utils/sitePath";
 
 export const getStaticPaths = (async ({ paginate }) => {
 	const MAX_NOTES_PER_PAGE = 10;
@@ -15,26 +16,25 @@ export const getStaticPaths = (async ({ paginate }) => {
 
 interface Props {
 	page: Page<CollectionEntry<"note">>;
-	uniqueTags: string[];
 }
 
 const { page } = Astro.props;
 
 const meta = {
-	description: "Read my collection of notes",
-	title: "Notes",
+	description: "方知的技术手记与简短观察。",
+	title: "手记",
 };
 
 const paginationProps = {
 	...(page.url.prev && {
 		prevUrl: {
-			text: "← Previous Page",
+			text: "← 上一页",
 			url: page.url.prev,
 		},
 	}),
 	...(page.url.next && {
 		nextUrl: {
-			text: "Next Page →",
+			text: "下一页 →",
 			url: page.url.next,
 		},
 	}),
@@ -44,20 +44,24 @@ const paginationProps = {
 <PageLayout meta={meta}>
 	<section>
 		<h1 class="title mb-12 flex items-center gap-3">
-			Notes <a class="text-accent" href="/notes/rss.xml" target="_blank">
-				<span class="sr-only">RSS feed</span>
+			手记 <a class="text-accent" href={sitePath("/notes/rss.xml")} target="_blank">
+				<span class="sr-only">订阅手记 RSS</span>
 				<Icon aria-hidden="true" class="h-6 w-6" focusable="false" name="mdi:rss" />
 			</a>
 		</h1>
-		<ul class="mt-6 space-y-8 text-start">
-			{
-				page.data.map((note) => (
-					<li class="">
-						<Note note={note} as="h2" isPreview />
-					</li>
-				))
-			}
-		</ul>
+		{
+			page.total > 0 ? (
+				<ul class="mt-6 space-y-8 text-start">
+					{page.data.map((note) => (
+						<li>
+							<Note note={note} as="h2" isPreview />
+						</li>
+					))}
+				</ul>
+			) : (
+				<p class="text-muted">手记发布后会在这里归档。</p>
+			)
+		}
 		<Pagination {...paginationProps} />
 	</section>
 </PageLayout>
