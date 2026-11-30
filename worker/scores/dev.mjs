@@ -5,15 +5,17 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import worker from "./index.js";
 
-const migration = readFileSync(new URL("./migrations/0001_scores.sql", import.meta.url), "utf8");
+const migrations = ["0001_scores.sql", "0002_record.sql"];
 
 export function createLocalBinding(database) {
 	database.exec("PRAGMA busy_timeout = 5000");
 	database.exec("BEGIN IMMEDIATE");
 	try {
-		if (database.prepare("PRAGMA user_version").get().user_version === 0) {
-			database.exec(migration);
-			database.exec("PRAGMA user_version = 1");
+		const { user_version: current } = database.prepare("PRAGMA user_version").get();
+		for (let index = current; index < migrations.length; index++) {
+			const file = new URL(`./migrations/${migrations[index]}`, import.meta.url);
+			database.exec(readFileSync(file, "utf8"));
+			database.exec(`PRAGMA user_version = ${index + 1}`);
 		}
 		database.exec("COMMIT");
 	} catch (error) {

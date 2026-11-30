@@ -5,7 +5,7 @@ const MAX_SCORE = 2_147_483_647;
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type Run = { runId: string; score: number };
-type ScoresResult = { best: number | null } | "conflict";
+type ScoresResult = { best: number | null; isRecord: boolean } | "conflict";
 
 function isScore(value: unknown): value is number {
 	return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_SCORE;
@@ -50,13 +50,17 @@ async function requestScores(url: string, run?: Run): Promise<ScoresResult> {
 			throw new Error("Invalid score response");
 		}
 		if (result.best !== null && !isScore(result.best)) throw new Error("Invalid best score");
-		return { best: result.best };
+		return { best: result.best, isRecord: "isRecord" in result && result.isRecord === true };
 	} finally {
 		window.clearTimeout(timeout);
 	}
 }
 
-export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): { submit(score: number): void } {
+export function mountRunnerScores(
+	root: HTMLElement,
+	bestOutput: HTMLElement,
+	onRecord: (runId: string) => void,
+): { submit(score: number): string | undefined } {
 	const url = getScoresUrl();
 	const syncOutput = root.querySelector<HTMLElement>("[data-runner-sync]");
 	bestOutput.textContent = "—";
@@ -64,6 +68,7 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 		return {
 			submit() {
 				if (syncOutput) syncOutput.textContent = "本局得分暂无法同步。";
+				return undefined;
 			},
 		};
 	}
@@ -78,6 +83,7 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 	let networkError = false;
 	let sequence = 0;
 	let latestStatusSequence = 0;
+	let lastSubmittedId: string | undefined;
 
 	function pendingRuns(): Map<string, number> {
 		const pending = new Map(memory);
@@ -162,7 +168,10 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 					setNetworkStatus(request, false);
 					clearRun(runId);
 					rejected = result === "conflict";
-					if (result !== "conflict") showBest(result.best);
+					if (result !== "conflict") {
+						showBest(result.best);
+						if (result.isRecord && runId === lastSubmittedId) onRecord(runId);
+					}
 				} catch {
 					setNetworkStatus(request, true);
 					break;
@@ -186,9 +195,11 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 	document.addEventListener("visibilitychange", syncWhenVisible);
 	window.addEventListener("storage", (event) => {
 		if (!event.key?.startsWith(storagePrefix)) return;
-		if (event.newValue === null) memory.delete(event.key.slice(storagePrefix.length));
+		const runId = event.key.slice(storagePrefix.length);
+		// If another tab synced our latest run, fetch its receipt before dropping it.
+		if (event.newValue === null && runId !== lastSubmittedId) memory.delete(runId);
 		writeStatus();
-		if (event.newValue !== null) void flush();
+		if (event.newValue !== null || memory.has(runId)) void flush();
 	});
 
 	writeStatus();
@@ -206,6 +217,7 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 				writeStatus();
 				return;
 			}
+			lastSubmittedId = runId;
 			memory.set(runId, score);
 			try {
 				localStorage.setItem(storagePrefix + runId, String(score));
@@ -214,6 +226,7 @@ export function mountRunnerScores(root: HTMLElement, bestOutput: HTMLElement): {
 			}
 			writeStatus();
 			queueMicrotask(() => void flush());
+			return runId;
 		},
 	};
 }

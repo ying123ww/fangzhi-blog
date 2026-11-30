@@ -1,4 +1,9 @@
 const BEST_SQL = "SELECT MAX(score) AS best FROM runner_scores";
+const INSERT_RUN_SQL = `
+	INSERT INTO runner_scores (run_id, score, is_record)
+	VALUES (?1, ?2, NOT EXISTS (SELECT 1 FROM runner_scores WHERE score > ?2))
+	ON CONFLICT(run_id) DO NOTHING
+`;
 const MAX_BODY_BYTES = 512;
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ALLOWED_ORIGINS = new Set([
@@ -74,13 +79,12 @@ export default {
 			const run = await readRun(request);
 			if (run.error) return json({ error: run.error }, run.status);
 			const [, stored, record] = await env.DB.batch([
-				env.DB.prepare("INSERT INTO runner_scores (run_id, score) VALUES (?, ?) ON CONFLICT(run_id) DO NOTHING")
-					.bind(run.runId, run.score),
-				env.DB.prepare("SELECT score FROM runner_scores WHERE run_id = ?").bind(run.runId),
+				env.DB.prepare(INSERT_RUN_SQL).bind(run.runId, run.score),
+				env.DB.prepare("SELECT score, is_record FROM runner_scores WHERE run_id = ?").bind(run.runId),
 				env.DB.prepare(BEST_SQL),
 			]);
 			if (stored.results[0].score !== run.score) return json({ error: "run_id_conflict" }, 409);
-			return json({ best: record.results[0].best });
+			return json({ best: record.results[0].best, isRecord: stored.results[0].is_record === 1 });
 		} catch {
 			return json({ error: "scores_unavailable" }, 503);
 		}

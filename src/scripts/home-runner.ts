@@ -1,3 +1,4 @@
+import { drawRunnerFireworks, FIREWORKS_SECONDS } from "@/scripts/runner-fireworks";
 import { mountRunnerScores } from "@/scripts/runner-scores";
 
 const HEIGHT = 132;
@@ -170,7 +171,6 @@ export function mountRunner(root: HTMLElement): void {
 		return;
 	}
 	mounted.add(root);
-	const scores = mountRunnerScores(root, bestOutput);
 
 	let state: State = "idle";
 	let palette = readPalette(root);
@@ -192,6 +192,10 @@ export function mountRunner(root: HTMLElement): void {
 	let duckHeld = false;
 	const duckKeys = new Set<string>();
 	let displayedSpeed = "";
+	let settledRunId: string | undefined;
+	let fireworksTime = 0;
+	const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+	const scores = mountRunnerScores(root, bestOutput, celebrateRecord);
 
 	const playerX = () => Math.min(62, width * 0.17);
 	const isCrouched = () => duckHeld && lift === 0;
@@ -199,6 +203,29 @@ export function mountRunner(root: HTMLElement): void {
 		const visibleLead = width - playerX() - 40;
 		return Math.min(speedAt(distance), Math.max(START_SPEED, visibleLead / MIN_LEAD_SECONDS));
 	};
+	const isCelebrating = () => root.dataset.celebration === "fireworks";
+
+	function shouldAnimateCelebration(): boolean {
+		if (reducedMotion.matches || document.hidden || !windowFocused) return false;
+		const bounds = field!.getBoundingClientRect();
+		return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.left < window.innerWidth &&
+			bounds.bottom > 0 && bounds.top < window.innerHeight;
+	}
+
+	function celebrateRecord(runId: string) {
+		if (state !== "over" || settledRunId !== runId || root.dataset.celebration) return;
+		fireworksTime = 0;
+		lastTime = undefined;
+		if (shouldAnimateCelebration()) root.dataset.celebration = "fireworks";
+		else showRecordMessage();
+		draw();
+		schedule();
+	}
+
+	function showRecordMessage() {
+		root.dataset.celebration = "message";
+		status!.textContent = `达到全站最高纪录。congratulation! 本局得分 ${score}。`;
+	}
 
 	function updateDuck() {
 		duckHeld = state === "playing" && (duckKeys.size > 0 || duckPointer !== undefined);
@@ -273,6 +300,15 @@ export function mountRunner(root: HTMLElement): void {
 
 		const flap = state !== "idle" && Math.floor(elapsed * 9) % 2 === 0;
 		drawDragon(context!, playerX(), GROUND - lift, palette, flap, lift > 0, isCrouched());
+		if (isCelebrating()) {
+			context!.globalAlpha = 0.44;
+			context!.fillStyle = palette.background;
+			context!.fillRect(0, 0, width, HEIGHT);
+			context!.globalAlpha = 1;
+			drawRunnerFireworks(context!, fireworksTime, width, GROUND, [
+				palette.energy, palette.dragon, palette.drone, palette.crate,
+			]);
+		}
 	}
 
 	function resize() {
@@ -350,9 +386,9 @@ export function mountRunner(root: HTMLElement): void {
 				top < obstacleTop + obstacle.height - 1 && bottom > obstacleTop + 2
 			) {
 				setState("over");
-				void scores.submit(score);
 				const hint = obstacle.kind === "air" ? "飞行障碍需要按住蹲下通过。" : "地面障碍需要跳过。";
 				status!.textContent = `游戏结束。本局得分 ${score}。${hint}`;
+				settledRunId = scores.submit(score);
 				break;
 			}
 		}
@@ -360,16 +396,23 @@ export function mountRunner(root: HTMLElement): void {
 
 	function tick(timestamp: number) {
 		frame = undefined;
-		if (document.hidden || !windowFocused || state !== "playing") return;
-		const seconds = lastTime === undefined ? 0 : Math.min(0.035, (timestamp - lastTime) / 1000);
+		if (document.hidden || !windowFocused) return;
+		const seconds = lastTime === undefined ? 0 : (timestamp - lastTime) / 1000;
 		lastTime = timestamp;
-		if (seconds > 0) advance(seconds);
+		if (state === "playing" && seconds > 0) {
+			advance(Math.min(0.035, seconds));
+		} else if (isCelebrating()) {
+			fireworksTime += seconds;
+			if (fireworksTime >= FIREWORKS_SECONDS || !shouldAnimateCelebration()) {
+				showRecordMessage();
+			}
+		}
 		draw();
 		schedule();
 	}
 
 	function schedule() {
-		if (frame === undefined && state === "playing" && !document.hidden && windowFocused) {
+		if (frame === undefined && (state === "playing" || isCelebrating()) && !document.hidden && windowFocused) {
 			frame = requestAnimationFrame(tick);
 		}
 	}
@@ -380,6 +423,8 @@ export function mountRunner(root: HTMLElement): void {
 			return;
 		}
 
+		settledRunId = undefined;
+		delete root.dataset.celebration;
 		elapsed = distance = lift = velocity = collected = score = 0;
 		obstacles = [];
 		energy = [];
@@ -426,7 +471,9 @@ export function mountRunner(root: HTMLElement): void {
 		if (frame !== undefined) cancelAnimationFrame(frame);
 		frame = undefined;
 		clearDuck();
-		if (state === "playing") draw();
+		const wasCelebrating = isCelebrating();
+		if (wasCelebrating) showRecordMessage();
+		if (wasCelebrating || state === "playing") draw();
 	}
 
 	field.addEventListener("click", act);

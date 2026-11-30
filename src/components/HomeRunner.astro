@@ -5,7 +5,7 @@
 	data-state="idle"
 >
 	<div class="runner-top">
-		<p class="runner-title" id="home-runner-title">小龙快跑</p>
+		<p class="runner-title" id="home-runner-title">轻松一下</p>
 		<div class="runner-scores">
 			<span>速度 <strong data-runner-speed>1.0×</strong></span>
 			<span>得分 <strong data-runner-score>0</strong></span>
@@ -20,6 +20,9 @@
 		type="button"
 	>
 		<canvas aria-hidden="true" data-runner-canvas height="132" width="640"></canvas>
+		<span aria-hidden="true" class="runner-celebration" data-runner-celebration>
+			<span class="runner-congratulation" lang="en">congratulation!</span>
+		</span>
 		<span aria-hidden="true" class="runner-overlay" data-runner-overlay>开始游戏</span>
 	</button>
 	<div class="runner-controls">
@@ -134,8 +137,37 @@
 		pointer-events: none;
 	}
 
-	.home-runner[data-state="playing"] .runner-overlay {
+	.home-runner[data-state="playing"] .runner-overlay,
+	.home-runner[data-celebration="fireworks"] .runner-overlay,
+	.runner-celebration {
 		display: none;
+	}
+
+	.home-runner[data-celebration="message"] .runner-celebration {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		padding-bottom: 1.3rem;
+		pointer-events: none;
+	}
+
+	.runner-congratulation {
+		position: relative;
+		padding: 0.12em 0.55em 0.2em;
+		background: var(--runner-background);
+		box-shadow: 0 2px var(--runner-energy), 0 -2px var(--runner-energy),
+			2px 0 var(--runner-energy), -2px 0 var(--runner-energy);
+		color: var(--runner-energy);
+		font-family: Georgia, "Noto Serif SC Variable", serif;
+		font-size: clamp(1.35rem, 4.5vw, 1.85rem);
+		font-weight: 700;
+		line-height: 1.1;
+	}
+
+	.home-runner[data-celebration="message"] .runner-overlay {
+		inset: auto auto 1rem 50%;
+		transform: translateX(-50%);
 	}
 
 	.runner-controls {
