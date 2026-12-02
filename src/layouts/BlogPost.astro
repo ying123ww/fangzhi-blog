@@ -26,18 +26,22 @@ const readingTime: string = remarkPluginFrontmatter.readingTime;
 		ogImage: socialImage,
 		title,
 	}}
+	wideMain
 >
-	<article class="grow break-words" data-pagefind-body>
-		<div id="blog-hero" class="mb-12"><Masthead content={post} readingTime={readingTime} /></div>
-		<div class="flex flex-col gap-10 lg:flex-row lg:items-start lg:justify-between">
-			{!!headings.length && <TOC headings={headings} />}
-			<div
-				class="prose prose-sm prose-headings:font-semibold prose-headings:text-accent-2 prose-headings:before:absolute prose-headings:before:-ms-4 prose-headings:before:text-muted prose-headings:hover:before:text-accent sm:prose-headings:before:content-['#'] sm:prose-th:before:content-none"
-			>
-				<slot />
-				<WebMentions />
-			</div>
+	<article class="post-reading break-words" data-pagefind-body>
+		<div id="blog-hero" class="post-hero">
+			<Masthead content={post} readingTime={readingTime} />
 		</div>
+		{!!headings.length && (
+			<div class="post-toc" data-pagefind-ignore>
+				<TOC headings={headings} />
+			</div>
+		)}
+		<div class="post-content prose prose-sm prose-headings:font-semibold prose-headings:text-accent-2 prose-headings:before:absolute prose-headings:before:-ms-4 prose-headings:before:text-muted prose-headings:hover:before:text-accent sm:prose-headings:before:content-['#'] sm:prose-th:before:content-none">
+			<slot />
+			<WebMentions />
+		</div>
+		<aside class="post-sidenotes" aria-label="文章旁注" hidden></aside>
 	</article>
 	<button
 		class="hover:border-link fixed end-4 bottom-8 z-90 flex h-10 w-10 translate-y-28 cursor-pointer items-center justify-center rounded-full border-2 border-transparent bg-zinc-200 text-3xl opacity-0 transition-all transition-discrete duration-300 data-[show=true]:translate-y-0 data-[show=true]:opacity-100 sm:end-8 sm:h-12 sm:w-12 dark:bg-zinc-700"
@@ -60,7 +64,122 @@ const readingTime: string = remarkPluginFrontmatter.readingTime;
 	</button>
 </BaseLayout>
 
+<style>
+	.post-reading {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.75rem;
+		max-width: 44rem;
+		margin-inline: auto;
+	}
+
+	.post-toc:empty {
+		display: none;
+	}
+
+	.post-content {
+		max-width: none;
+	}
+
+	.post-content :global(sup a[data-footnote-ref]) {
+		margin-inline: 0.15em;
+		color: var(--color-accent);
+	}
+
+	.post-sidenotes {
+		align-self: start;
+		color: var(--color-muted);
+		font-size: 0.8125rem;
+		line-height: 1.55;
+		overflow-wrap: anywhere;
+	}
+
+	.post-sidenotes :global(#footnote-label) {
+		display: none;
+	}
+
+	.post-sidenotes :global(section > ol) {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		padding-inline-start: 1.4rem;
+		list-style-type: decimal;
+	}
+
+	.post-sidenotes :global(section > ol > li) {
+		margin-block-start: var(--post-note-offset, 0px);
+		padding-inline-start: 0.3rem;
+	}
+
+	.post-sidenotes :global(section > ol > li::marker) {
+		color: var(--color-accent);
+		font-weight: 600;
+	}
+
+	.post-sidenotes :global(li p + p) {
+		margin-block-start: 0.5em;
+	}
+
+	.post-sidenotes :global(a) {
+		text-decoration: underline;
+		text-underline-offset: 0.18em;
+	}
+
+	.post-sidenotes :global(a:hover) {
+		color: var(--color-accent);
+	}
+
+	@media (min-width: 64rem) {
+		.post-reading {
+			grid-template-columns: minmax(10rem, 1fr) minmax(0, 44rem) minmax(10rem, 1fr);
+			column-gap: clamp(1.5rem, 3vw, 3.5rem);
+			row-gap: 2.5rem;
+			max-width: none;
+		}
+
+		.post-hero {
+			grid-column: 2;
+		}
+
+		.post-toc,
+		.post-content,
+		.post-sidenotes {
+			grid-row: 2;
+		}
+
+		.post-toc {
+			position: sticky;
+			inset-block-start: 2rem;
+			grid-column: 1;
+			align-self: start;
+		}
+
+		.post-content {
+			grid-column: 2;
+		}
+
+		.post-sidenotes {
+			grid-column: 3;
+		}
+	}
+</style>
+
 <script>
+	import { placeFootnotes } from "@/scripts/post-sidenotes";
+
+	const wideArticle = window.matchMedia("(min-width: 64rem)");
+	const toc = document.querySelector<HTMLDetailsElement>("[data-post-toc]");
+	if (toc) {
+		toc.open = wideArticle.matches;
+		wideArticle.addEventListener("change", ({ matches }) => {
+			toc.open = matches;
+		});
+	}
+
+	const content = document.querySelector<HTMLElement>(".post-content");
+	const sidenotes = document.querySelector<HTMLElement>(".post-sidenotes");
+	if (content && sidenotes) placeFootnotes(content, sidenotes, wideArticle);
+
 	const scrollBtn = document.getElementById("to-top-btn") as HTMLButtonElement;
 	const targetHeader = document.getElementById("blog-hero") as HTMLDivElement;
 

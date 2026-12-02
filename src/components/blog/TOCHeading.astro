@@ -6,22 +6,22 @@ interface Props {
 }
 
 const {
-	heading: { children, depth, slug, text },
+	heading: { children, slug, text },
 } = Astro.props;
 ---
 
-<li class={`${depth > 2 ? "ms-2" : ""}`}>
+<li>
 	<a
-		class={`line-clamp-2 hover:text-accent ${depth <= 2 ? "mt-3" : "mt-2 text-xs"}`}
-		href={`#${slug}`}><span aria-hidden="true" class="me-0.5">#</span>{text}</a
+		class="text-muted hover:text-accent focus-visible:text-accent block py-0.5 text-[0.8125rem] leading-snug break-words"
+		href={`#${slug}`}
 	>
-	{
-		!!children.length && (
-			<ol>
-				{children.map((subheading) => (
-					<Astro.self heading={subheading} />
-				))}
-			</ol>
-		)
-	}
+		{text}
+	</a>
+	{!!children.length && (
+		<ol class="border-muted/20 mt-1 ms-1 space-y-1 border-s ps-3">
+			{children.map((subheading) => (
+				<Astro.self heading={subheading} />
+			))}
+		</ol>
+	)}
 </li>

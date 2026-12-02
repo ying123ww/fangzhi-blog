@@ -9,7 +9,7 @@ tags: ["AI Infra", "后训练", "强化学习"]
 
 过去几年，当我们谈论 AI Infrastructure 时，讨论的重点往往集中在两个阶段：Pre-training 和 Inference。
 
-Pre-training 已经形成了一套相对成熟的系统工程范式。一个数百亿、数千亿乃至万亿参数的模型如何拆分到成百上千张 GPU 上，Tensor Parallelism、Pipeline Parallelism 和 Data Parallelism 应当如何组合，怎样减少 pipeline bubble、避免昂贵的跨节点通信、提高 GPU 利用率，都是这一阶段的经典 Infra 问题。Megatron-LM 的大规模训练工作就是典型案例：它将 tensor、pipeline 与 data parallelism 组合，在 3072 张 A100 上训练万亿参数模型，并报告了 502 PFLOP/s 的聚合吞吐；其系统设计的核心问题正是计算效率、通信、显存与 pipeline scheduling 之间的权衡。
+Pre-training 已经形成了一套相对成熟的系统工程范式。一个数百亿、数千亿乃至万亿参数的模型如何拆分到成百上千张 GPU 上，Tensor Parallelism、Pipeline Parallelism 和 Data Parallelism 应当如何组合，怎样减少 pipeline bubble、避免昂贵的跨节点通信、提高 GPU 利用率，都是这一阶段的经典 Infra 问题。Megatron-LM 的大规模训练工作[^megatron]就是典型案例：它将 tensor、pipeline 与 data parallelism 组合，在 3072 张 A100 上训练万亿参数模型，并报告了 502 PFLOP/s 的聚合吞吐；其系统设计的核心问题正是计算效率、通信、显存与 pipeline scheduling 之间的权衡。
 
 Inference 侧也已经形成了自己的系统语言：KV Cache、prefix caching、continuous batching、speculative decoding、Prefill-Decode disaggregation、request scheduling，以及围绕延迟、吞吐与单位 token 成本展开的一系列系统优化。即使到了 Kimi K3 这样的 1M-context 模型，其 serving infrastructure 仍然延续这条主线，只是进一步把 cache management、专用 kernel 和 fleet-level scheduling 推到了更大的系统尺度。
 
@@ -53,7 +53,7 @@ prompt → model → answer → reward
 
 ## 3. 为什么 Sandbox 会变成 Post-training Infra 的核心组成部分
 
-我认为 Agent 时代一个非常值得关注的变化：Environment 和 Sandbox 正在成为新的基础设施层。
+我认为 Agent 时代一个非常值得关注的变化：Environment 和 Sandbox[^environment-sandbox] 正在成为新的基础设施层。
 
 传统语言模型训练的数据大多可以提前准备好。文本已经存在于 dataset 中，训练系统需要解决的是“如何更快地把 token 喂给 GPU”。但 Agent RL 完全不同。Agent 的训练数据很大一部分是在运行过程中产生的：模型采取 Action → Environment 改变状态 → 返回 Observation → 模型继续决策。因此，Environment 本身开始承担过去 dataset 的一部分角色。
 
@@ -114,6 +114,10 @@ Kimi K3 在百万 token Agentic RL 中使用 partial rollout、external KV-cache
 那么 Agent 时代，一个越来越重要的问题可能会变成：“如何让一万张 GPU 和十万个动态 Environment 一起稳定、高效、可复现地完成一次 RL training loop？”
 
 这很可能就是下一阶段 Post-training Infrastructure 真正开始变得有意思的地方。
+
+[^megatron]: 原论文给出了三种并行策略的组合方式和大规模训练的吞吐测量。[Megatron-LM 论文](https://arxiv.org/abs/2104.04473)
+
+[^environment-sandbox]: Environment 定义任务状态和反馈。Sandbox 提供执行代码、文件操作和工具调用的隔离环境。
 
 ---
 

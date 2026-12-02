@@ -9,7 +9,7 @@ tags: ["AI Infra", "后训练", "强化学习"]
 
 [上一篇文章](../agentic-post-training-infra/)里，我们讨论了 Agentic RL 为什么会让 Environment 与 Sandbox Runtime 都变成独立的基础设施问题。当 Agent 开始执行代码、操作浏览器和调用工具，训练系统需要组织的不再只是一次模型生成，而是一整套持续运行的交互过程。Harness 负责驱动 Agent，Environment 承载任务状态和交互语义，Verifier 判断任务结果；真正执行代码、文件和网络操作的 Sandbox，则需要解决隔离、并发、快速启动、状态恢复和资源生命周期。
 
-但 Environment 和 Sandbox 只是 RL post-training 执行链的一部分。对于 PPO、GRPO 等 RL post-training 方法，policy update 所需的数据并不是预先固定好的。训练过程中，需要先用 rollout policy 对一批 prompts 或 tasks 进行采样，得到 responses 或 trajectories，再根据 reward 计算 advantage，用于后续的 policy update。这个采样和执行过程，就是 rollout。NeMo Gym 对它的定义也很直接：执行 policy、记录这一过程，最终得到一条 trajectory。
+但 Environment 和 Sandbox 只是 RL post-training 执行链的一部分。对于 PPO、GRPO 等 RL post-training 方法，policy update 所需的数据并不是预先固定好的。训练过程中，需要先用 rollout policy 对一批 prompts 或 tasks 进行采样，得到 responses 或 trajectories，再根据 reward 计算 advantage，用于后续的 policy update。这个采样和执行过程，就是 rollout。NeMo Gym[^nemo-gym] 对它的定义也很直接：执行 policy、记录这一过程，最终得到一条 trajectory。
 
 在早期以单轮 reasoning 为主的 LLM RL 中，rollout 的主体仍然很接近一次批量 generation：输入 prompt，模型生成 completion，verifier 或 reward model 给出 reward。
 
@@ -57,7 +57,7 @@ NeMo RL 的标准 GRPO 为此提供 importance-sampling correction，用训练�
 
 第二种问题来自异步训练。当 generation 和 training 并发进行时，一条 trajectory 可能由更早的 policy 产生。Trainer 已经走到 (\theta_t)，generator 生成这条数据时使用的却是 (\theta_{t-k})。这里出现的是 temporal staleness。
 
-NeMo RL 当前的 Async GRPO 因此显式追踪 Generation Weight Version、Target Weight Version 和 trajectory age，并通过 max_trajectory_age_steps 控制过旧 trajectory 是否还能进入训练；Async GRPO 同时要求开启 importance–sampling correction。
+NeMo RL 当前的 Async GRPO[^async-grpo] 因此显式追踪 Generation Weight Version、Target Weight Version 和 trajectory age，并通过 max_trajectory_age_steps 控制过旧 trajectory 是否还能进入训练；Async GRPO 同时要求开启 importance–sampling correction。
 
 两类问题最终都可能表现为“当前 Trainer 与实际 behavior distribution 存在差异”，系统含义却不相同。前者关注 execution semantics 是否一致。后者关注数据究竟来自哪个历史 policy。
 
@@ -182,6 +182,10 @@ Rollout endpoint 给 Trainer 返回的不能只有最终文本。Token IDs、log
 - worker fleet、weight lifecycle、routing、KV / session locality、elasticity 和 fault tolerance，则开始聚合成独立的 Rollout Serving Infrastructure。
 
 所以，最近看似零散的 Async Rollout、Router Replay、TITO、Worker Discovery、Routing，其实可以放回同一条系统演进线里理解。Rollout 正在被拆成几组边界更清楚、可以独立演进的基础设施职责。而这场 ownership 的重新分配，可能才是 Post-training Infra 接下来最值得关注的变化。
+
+[^nemo-gym]: NeMo Gym 提供 Agent 与任务环境交互并评估结果的基础设施。[NeMo Gym 项目](https://github.com/NVIDIA-NeMo/Gym)
+
+[^async-grpo]: Trajectory age 衡量样本生成所用的策略版本落后当前训练目标多少步。[NeMo RL 项目](https://github.com/NVIDIA-NeMo/RL)
 
 ---
 

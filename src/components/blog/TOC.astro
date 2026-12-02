@@ -9,14 +9,20 @@ interface Props {
 
 const { headings } = Astro.props;
 
-const toc = generateToc(headings);
+const toc = generateToc(headings.filter(({ slug }) => slug !== "footnote-label"));
 ---
 
-<details open class="lg:sticky lg:top-12 lg:order-2 lg:-me-32 lg:basis-64">
-	<summary class="title hover:marker:text-accent cursor-pointer text-lg">Table of Contents</summary>
-	<nav class="ms-4 lg:w-full">
-		<ol class="mt-4">
-			{toc.map((heading) => <TOCHeading heading={heading} />)}
-		</ol>
-	</nav>
-</details>
+{!!toc.length && (
+	<details open data-post-toc>
+		<summary class="text-accent-2 hover:text-accent cursor-pointer text-xs leading-5 font-semibold">
+			目录
+		</summary>
+		<nav aria-label="文章目录" class="mt-2 max-h-[calc(100dvh-7rem)] overflow-y-auto p-1">
+			<ol class="space-y-1">
+				{toc.map((heading) => (
+					<TOCHeading heading={heading} />
+				))}
+			</ol>
+		</nav>
+	</details>
+)}

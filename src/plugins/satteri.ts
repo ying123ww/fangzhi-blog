@@ -95,9 +95,13 @@ export function satteriFootnoteLabelPlugin(): HastPluginDefinition {
 		name: "cactus-footnote-label",
 		element: {
 			filter: ["h2"],
-			visit(node, ctx) {
+			visit(node) {
 				if (node.properties?.id !== "footnote-label") return;
-				ctx.setProperty(node, "className", [""]);
+				return {
+					...node,
+					properties: { ...node.properties, className: [] },
+					children: [{ type: "text", value: "注释" }],
+				};
 			},
 		},
 	};
