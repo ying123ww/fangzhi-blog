@@ -3,11 +3,17 @@ import PageLayout from "@/layouts/Base.astro";
 import { contactEmail } from "@/site.config";
 ---
 
-<PageLayout meta={{ title: "关于", description: "关于方知，以及我关注的芯片与大模型预训练。" }}>
+<PageLayout
+	meta={{ title: "关于", description: "方知的个人简介，关注大模型训练、分布式系统和 MoE。" }}
+>
 	<h1 class="title mb-8">关于方知</h1>
 	<div class="prose prose-cactus max-w-none">
-		<p>我是方知。我的专业方向是芯片与大模型预训练。我关注计算、存储和互连怎样影响训练系统，也关注真实的训练需求如何改变芯片设计的取舍。</p>
-		<p>我在这里用长文展开技术判断，用手记记录正在研究的问题和改变我看法的观察。</p>
+		<p>你好，我是方知。</p>
+		<p>我主要关注 AI Infrastructure，研究方向包括大模型训练、分布式系统和 MoE。</p>
+		<p>
+			这个博客主要记录我的技术学习、研究经历和一些个人思考。技术之外，我也喜欢阅读、历史和艺术。
+		</p>
+		<p>欢迎交流。</p>
 		{
 			contactEmail && (
 				<section aria-labelledby="contact-title">
